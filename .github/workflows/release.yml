@@ -58,9 +58,10 @@ jobs:
         uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
 
       # --- FFmpeg Setup (Enables media decoding and integration testing) ---
-      - name: Set up FFmpeg (Windows & Linux)
-        if: runner.os != 'macOS'
-        uses: FedericoCarboni/setup-ffmpeg@36c6454b5a2348e7794ba2d82a21506605921e3d # v3
+      # Linux gets ffmpeg from apt in "Install Linux build dependencies".
+      - name: Set up FFmpeg (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ffmpeg -y --no-progress
 
       - name: Set up FFmpeg (macOS)
         if: runner.os == 'macOS'
@@ -84,6 +85,7 @@ jobs:
             libssl-dev \
             libfontconfig1-dev \
             libfreetype6-dev \
+            libmpv-dev \
             ffmpeg
 
       - name: Build and Package (Linux)
