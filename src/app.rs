@@ -68,6 +68,8 @@ pub struct AirMediaApp {
     pub ab_loop: AbLoop,
     pub codec_state: CodecDialogState,
     pub preferences_state: PreferencesState,
+    /// Created on the first frame (it needs the egui context to wake the UI).
+    pub updater: Option<crate::update::Updater>,
     /// Recent files, playlist, equalizer and resume positions persisted across runs.
     pub session: SessionState,
     /// Private window: starts with an empty library and never writes history (recent files,
@@ -153,6 +155,7 @@ impl AirMediaApp {
             show_equalizer: false,
             show_stream: false,
             show_preferences: false,
+            updater: None,
             show_about: false,
             show_codecs,
             show_shortcuts: false,
@@ -1438,6 +1441,13 @@ impl eframe::App for AirMediaApp {
         }
 
         self.artwork.begin_frame(&ctx);
+        let updater = self.updater.get_or_insert_with(|| {
+            let mut u = crate::update::Updater::new(ctx.clone());
+            // A private window is a second instance: leave updating to the main one.
+            u.check_on_startup(self.preferences_state.check_updates_on_startup && !self.incognito);
+            u
+        });
+        updater.poll();
         self.handle_shortcuts(&ctx);
         self.handle_drag_and_drop(&ctx);
         self.player.poll_background();
@@ -1670,6 +1680,28 @@ impl eframe::App for AirMediaApp {
             }
         }
 
+        // egui can't draw over the embedded video window, so wait until no video is on screen.
+        let video_covering = self.view == View::Player
+            && self.player.media_info.as_ref().is_some_and(|m| m.primary_video_stream().is_some());
+        if !video_covering {
+            let top = if window_chrome::CUSTOM_CHROME && !self.is_fullscreen { NAV_HEIGHT } else { 0.0 };
+            let restart = self.updater.as_mut().is_some_and(|u| {
+                matches!(
+                    crate::ui::update_banner::show(ui, u, top),
+                    crate::ui::update_banner::BannerAction::RestartNow
+                )
+            });
+            if restart {
+                self.save_session();
+                let result = self.updater.as_mut().map(|u| u.install_now());
+                match result {
+                    Some(Ok(())) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Some(Err(e)) => self.set_error_toast(e),
+                    None => {}
+                }
+            }
+        }
+
         if !self.actions.is_empty() {
             self.run_actions(&ctx);
         }
@@ -1707,6 +1739,9 @@ impl eframe::App for AirMediaApp {
 impl Drop for AirMediaApp {
     fn drop(&mut self) {
         self.save_session();
+        if let Some(updater) = self.updater.as_mut() {
+            updater.apply_on_exit();
+        }
     }
 }
 

@@ -19,6 +19,7 @@ pub mod preferences_dialog;
 pub mod shortcuts_dialog;
 pub mod stream_dialog;
 pub mod theme;
+pub mod update_banner;
 pub mod window_chrome;
 
 pub use file_dialog::NativeFileDialog as FileDialog;
