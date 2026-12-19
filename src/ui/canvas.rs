@@ -1,7 +1,6 @@
 use super::artwork::{paint_cover, ArtworkCache};
 use super::theme::Theme;
 use crate::library::MediaKind;
-use crate::media::decoder::VideoFrame;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Pos2, Rect, Response, Sense, Ui, Vec2};
 use std::path::Path;
 
@@ -59,8 +58,6 @@ impl AspectRatioMode {
 
 pub struct VideoCanvas {
     pub aspect_mode: AspectRatioMode,
-    pub texture: Option<egui::TextureHandle>,
-    last_frame_dims: Option<(u32, u32)>,
 }
 
 /// What the audio stage shows for the current track.
@@ -77,36 +74,7 @@ impl VideoCanvas {
     pub fn new() -> Self {
         Self {
             aspect_mode: AspectRatioMode::Fit,
-            texture: None,
-            last_frame_dims: None,
         }
-    }
-
-    pub fn update_texture(&mut self, ctx: &egui::Context, frame: &VideoFrame) {
-        let size = [frame.width as usize, frame.height as usize];
-        let color_image = egui::ColorImage::from_rgba_unmultiplied(size, &frame.rgba_data);
-
-        if let Some(tex) = &mut self.texture {
-            if self.last_frame_dims == Some((frame.width, frame.height)) {
-                tex.set(color_image, egui::TextureOptions::LINEAR);
-            } else {
-                *tex = ctx.load_texture("video_frame", color_image, egui::TextureOptions::LINEAR);
-                self.last_frame_dims = Some((frame.width, frame.height));
-            }
-        } else {
-            self.texture = Some(ctx.load_texture(
-                "video_frame",
-                color_image,
-                egui::TextureOptions::LINEAR,
-            ));
-            self.last_frame_dims = Some((frame.width, frame.height));
-        }
-    }
-
-    /// Forgets the last frame so a new file never starts by flashing the previous one.
-    pub fn clear(&mut self) {
-        self.texture = None;
-        self.last_frame_dims = None;
     }
 
     /// Edge-to-edge video on black. `subtitle_lift` raises subtitles above visible controls.
@@ -122,20 +90,7 @@ impl VideoCanvas {
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
 
-        match &self.texture {
-            Some(tex) => {
-                let (frame_w, frame_h) = self.last_frame_dims.unwrap_or((1920, 1080));
-                let target = compute_target_rect(rect, frame_w as f32, frame_h as f32, self.aspect_mode);
-                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-                painter.image(tex.id(), target, uv, Color32::WHITE);
-            }
-            None => {
-                // First frame still on its way.
-                let spinner = Rect::from_center_size(rect.center(), Vec2::splat(44.0));
-                ui.put(spinner, egui::Spinner::new().size(44.0).color(Theme::ACCENT));
-            }
-        }
-
+        // The picture itself is drawn by mpv into the embedded child window over this rect.
         if let Some(sub) = subtitle_text {
             draw_subtitle_overlay(&painter, rect, sub, subtitle_size, subtitle_lift);
         }
@@ -185,6 +140,7 @@ fn truncated(painter: &egui::Painter, text: &str, font: FontId, color: Color32, 
     painter.layout_job(job)
 }
 
+#[allow(dead_code)] // P2: aspect modes move to mpv (video-aspect-override / panscan)
 fn compute_target_rect(
     canvas: Rect,
     video_w: f32,

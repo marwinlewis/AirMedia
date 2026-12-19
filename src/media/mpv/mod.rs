@@ -4,7 +4,7 @@ pub mod ffi;
 pub mod options;
 pub mod state;
 
-pub use options::{build_init_options, HdrMode, PlaybackPrefs};
+pub use options::{build_headless_options, build_init_options, HdrMode, PlaybackPrefs};
 pub use state::{MpvState, PerfStats, Track};
 
 use ffi::MpvLib;
@@ -144,11 +144,30 @@ const OBSERVED: &[(&str, c_int)] = &[
     ("mistimed-frame-count", ffi::FORMAT_INT64),
     ("avsync", ffi::FORMAT_DOUBLE),
     ("vsync-jitter", ffi::FORMAT_DOUBLE),
+    ("track-list", ffi::FORMAT_NONE),
     ("hwdec-current", ffi::FORMAT_STRING),
     ("video-params/pixelformat", ffi::FORMAT_STRING),
     ("video-params/gamma", ffi::FORMAT_STRING),
     ("video-params/primaries", ffi::FORMAT_STRING),
 ];
+
+/// True when `AIRMEDIA_DEBUG=1`.
+pub fn debug_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("AIRMEDIA_DEBUG").is_ok_and(|v| v == "1"))
+}
+
+/// Appends a line to `%TEMP%\airmedia-debug.log` when `AIRMEDIA_DEBUG=1`; otherwise a no-op.
+pub fn debug_log(msg: &str) {
+    if !debug_enabled() {
+        return;
+    }
+    use std::io::Write;
+    let path = std::env::temp_dir().join("airmedia-debug.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{msg}");
+    }
+}
 
 impl Mpv {
     /// Loads libmpv, applies `opts` (pre-init), initializes and starts observing properties.
@@ -172,7 +191,15 @@ impl Mpv {
                 log::warn!("mpv option {:?} rejected: {e}", k);
             }
         }
-        check(lib, unsafe { (lib.initialize)(handle) })?;
+        if debug_enabled() {
+            let lvl = cstr("v")?;
+            unsafe { (lib.request_log_messages)(handle, lvl.as_ptr()) };
+        }
+        if let Err(e) = check(lib, unsafe { (lib.initialize)(handle) }) {
+            debug_log(&format!("mpv_initialize failed: {e}"));
+            return Err(e);
+        }
+        debug_log("mpv initialized");
         for (i, (name, fmt)) in OBSERVED.iter().enumerate() {
             let n = cstr(name)?;
             check(lib, unsafe { (lib.observe_property)(handle, i as u64 + 1, n.as_ptr(), *fmt) })?;
@@ -211,23 +238,84 @@ impl Mpv {
     /// Drains pending events (non-blocking) and refreshes the cached `MpvState`.
     pub fn pump_events(&self) {
         let mut st = self.state.lock();
+        let mut tracks_dirty = false;
         loop {
             let ev = unsafe { &*(self.lib.wait_event)(self.handle, 0.0) };
             match ev.event_id {
                 ffi::EVENT_NONE => break,
                 ffi::EVENT_SHUTDOWN => break,
+                ffi::EVENT_LOG_MESSAGE if !ev.data.is_null() => {
+                    let m = unsafe { &*(ev.data as *const ffi::MpvEventLogMessage) };
+                    if !m.text.is_null() && !m.prefix.is_null() {
+                        let (p, t) = unsafe { (CStr::from_ptr(m.prefix), CStr::from_ptr(m.text)) };
+                        debug_log(&format!("[mpv:{}] {}", p.to_string_lossy(), t.to_string_lossy().trim_end()));
+                    }
+                }
+                ffi::EVENT_START_FILE => debug_log("event: start-file"),
+                ffi::EVENT_VIDEO_RECONFIG => debug_log("event: video-reconfig"),
                 ffi::EVENT_PROPERTY_CHANGE if !ev.data.is_null() => {
                     let p = unsafe { &*(ev.data as *const ffi::MpvEventProperty) };
+                    if !p.name.is_null() && unsafe { CStr::from_ptr(p.name) }.to_bytes() == b"track-list" {
+                        tracks_dirty = true;
+                    }
                     apply_property(&mut st, p);
+                }
+                ffi::EVENT_FILE_LOADED => {
+                    debug_log("event: file-loaded");
+                    st.file_loaded_seq += 1
+                }
+                ffi::EVENT_END_FILE if !ev.data.is_null() => {
+                    let e = unsafe { &*(ev.data as *const ffi::MpvEventEndFile) };
+                    if e.reason == ffi::END_FILE_ERROR {
+                        let message = check(self.lib, e.error.min(-1)).err().map(|e| match e {
+                            MpvError::Api { message, .. } => message,
+                            other => other.to_string(),
+                        });
+                        st.end_error = Some(message.unwrap_or_else(|| "playback failed".into()));
+                    }
                 }
                 _ => {}
             }
         }
+        if tracks_dirty {
+            st.tracks = match String::get_from(self, c"track-list") {
+                Ok(json) => parse_track_list(&json),
+                Err(_) => Vec::new(),
+            };
+        }
+    }
+
+    /// Returns (and clears) the error of the last failed `end-file`.
+    pub fn take_end_error(&self) -> Option<String> {
+        self.state.lock().end_error.take()
     }
 
     pub fn state(&self) -> MpvState {
         self.state.lock().clone()
     }
+}
+
+/// Parses mpv's JSON `track-list` property.
+pub fn parse_track_list(json: &str) -> Vec<Track> {
+    let Ok(serde_json::Value::Array(items)) = serde_json::from_str::<serde_json::Value>(json) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .map(|t| {
+            let text = |k: &str| t.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            let flag = |k: &str| t.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
+            Track {
+                id: t.get("id").and_then(|v| v.as_i64()).unwrap_or(0),
+                kind: text("type"),
+                title: text("title"),
+                lang: text("lang"),
+                selected: flag("selected"),
+                external: flag("external"),
+                codec: text("codec"),
+            }
+        })
+        .collect()
 }
 
 unsafe fn read<T: Copy>(p: &ffi::MpvEventProperty, fmt: c_int) -> Option<T> {
@@ -299,6 +387,18 @@ impl Drop for Mpv {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_track_list_json() {
+        let json = r#"[{"id":1,"type":"video","codec":"h264","selected":true},
+            {"id":2,"type":"audio","lang":"eng","title":"Main","selected":true,"codec":"aac"},
+            {"id":1,"type":"sub","external":true,"selected":false}]"#;
+        let t = parse_track_list(json);
+        assert_eq!(t.len(), 3);
+        assert_eq!((t[1].kind.as_str(), t[1].lang.as_str(), t[1].selected), ("audio", "eng", true));
+        assert!(t[2].external && !t[2].selected);
+        assert!(parse_track_list("garbage").is_empty());
+    }
 
     #[test]
     fn loads_libmpv_and_reads_version() {

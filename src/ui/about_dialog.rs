@@ -45,7 +45,7 @@ impl AboutDialog {
             for (k, v) in [
                 ("Rendering", "wgpu · DirectX 12 / 11 · Vulkan"),
                 ("Decoding", "D3D11VA · D3D12VA · CUDA · Vulkan"),
-                ("Audio", "WASAPI via cpal"),
+                ("Playback", "libmpv"),
                 ("Subtitles", "Embedded, SRT, VTT"),
             ] {
                 ui.horizontal(|ui| {

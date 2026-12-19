@@ -54,6 +54,7 @@ fn main() -> eframe::Result<()> {
             ui::theme::Theme::install(&cc.egui_ctx);
 
             let mut app = AirMediaApp::new(incognito);
+            app.attach_video_window(cc, &cc.egui_ctx);
             app.open_paths(cli_inputs, true);
 
             Ok(Box::new(app))

@@ -1,15 +1,14 @@
-pub mod audio;
 pub mod clip_export;
-pub mod decoder;
 pub mod dependency;
+pub mod hwaccel;
 pub mod mpv;
 pub mod probe;
 pub mod subtitle;
 
 pub use clip_export::{show_in_folder, ClipExportJob, ClipExportPoll};
 
-use audio::AudioEngine;
-use decoder::{HwAccelMode, VideoDecoder, VideoFrame};
+pub use hwaccel::HwAccelMode;
+use mpv::{build_headless_options, build_init_options, Mpv, PlaybackPrefs, Track};
 use probe::MediaInfo;
 use subtitle::SubtitleTrack;
 
@@ -18,7 +17,6 @@ pub use dependency::{
     DependencyStatus, DownloadState,
 };
 
-use crossbeam_channel::Receiver;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -219,11 +217,57 @@ pub fn create_hidden_command(program: &str) -> Command {
     cmd
 }
 
+/// Wraps an ffmpeg audio filter chain for mpv's `af` property.
+pub fn mpv_af_value(filter: Option<&str>) -> String {
+    match filter {
+        Some(f) if !f.is_empty() => format!("lavfi=[{f}]"),
+        _ => String::new(),
+    }
+}
+
+/// mpv-native colour adjustments, each in mpv's -100..=100 range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct VideoAdjust {
+    pub brightness: i64,
+    pub contrast: i64,
+    pub saturation: i64,
+    pub gamma: i64,
+}
+
+/// Splits an ffmpeg video filter chain into the `eq` colour adjustment (mapped to mpv's native
+/// brightness/contrast/saturation/gamma, which keeps hardware decoding zero-copy) and the
+/// remaining filters, wrapped for mpv's `vf` property as `lavfi=[...]`.
+pub fn translate_video_filter(filter: Option<&str>) -> (VideoAdjust, String) {
+    let mut adjust = VideoAdjust::default();
+    let mut rest: Vec<&str> = Vec::new();
+    for part in filter.unwrap_or("").split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match part.strip_prefix("eq=") {
+            Some(args) => {
+                for kv in args.split(':') {
+                    let Some((k, v)) = kv.split_once('=') else { continue };
+                    let Ok(v) = v.parse::<f64>() else { continue };
+                    let clamp = |x: f64| x.round().clamp(-100.0, 100.0) as i64;
+                    match k {
+                        "brightness" => adjust.brightness = clamp(v * 100.0),
+                        "contrast" => adjust.contrast = clamp((v - 1.0) * 100.0),
+                        "saturation" => adjust.saturation = clamp((v - 1.0) * 100.0),
+                        // mpv's gamma factor is 8^(value/100).
+                        "gamma" if v > 0.0 => adjust.gamma = clamp(100.0 * v.ln() / 8f64.ln()),
+                        _ => {}
+                    }
+                }
+            }
+            None => rest.push(part),
+        }
+    }
+    let vf = if rest.is_empty() { String::new() } else { format!("lavfi=[{}]", rest.join(",")) };
+    (adjust, vf)
+}
+
 pub struct MediaPlayer {
     pub current_file: Option<PathBuf>,
     pub media_info: Option<MediaInfo>,
-    pub audio_engine: Option<AudioEngine>,
-    pub video_decoder: VideoDecoder,
+    /// Subtitle tracks as reported by mpv (cues are not kept: mpv renders them).
     pub subtitles: Vec<SubtitleTrack>,
     pub active_subtitle_track: Option<usize>,
     pub subtitle_delay_ms: i64,
@@ -232,35 +276,43 @@ pub struct MediaPlayer {
     pub playback_speed: f32,
     pub hw_accel: HwAccelMode,
     pub is_playing: bool,
-    pub manual_clock_secs: f64,
-    pub last_tick: std::time::Instant,
-    pub stepped_while_paused: bool,
-    /// ffmpeg audio filter chain (equalizer), applied on the next (re)start.
+    /// ffmpeg audio filter chain (equalizer); applied through mpv's `af`.
     pub audio_filter: Option<String>,
-    /// ffmpeg video filter chain (color adjustments), applied on the next (re)start.
+    /// ffmpeg video filter chain (colour adjustments); mapped to mpv properties / `vf`.
     pub video_filter: Option<String>,
-    /// When the current pipeline was (re)started; used to detect media that fails instantly.
+    /// When the current file was loaded; used to detect media that fails instantly.
     pub playback_started_at: Instant,
     last_error: Option<String>,
-    embedded_subs_rx: Option<Receiver<SubtitleTrack>>,
-    auto_select_subtitle: bool,
+    mpv: Option<Mpv>,
+    window_id: Option<i64>,
+    wakeup: Option<Arc<dyn Fn() + Send + Sync>>,
+    extra_options: Vec<(String, String)>,
+    volume: f32,
+    muted: bool,
+    audio_delay_ms: i64,
+    audio_ids: Vec<i64>,
+    sub_ids: Vec<i64>,
+    last_tracks: Vec<Track>,
+    pending_sidecars: Vec<PathBuf>,
+    pending_seek: Option<f64>,
+    seen_loaded_seq: u64,
+    loaded: bool,
+    at_eof: bool,
+    time_secs: f64,
+    hwdec_current: String,
+}
+
+impl Default for MediaPlayer {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MediaPlayer {
     pub fn new() -> Self {
-        let audio_engine = match AudioEngine::new() {
-            Ok(engine) => Some(engine),
-            Err(e) => {
-                eprintln!("Audio initialization warning: {e}");
-                None
-            }
-        };
-
         Self {
             current_file: None,
             media_info: None,
-            audio_engine,
-            video_decoder: VideoDecoder::new(),
             subtitles: Vec::new(),
             active_subtitle_track: None,
             subtitle_delay_ms: 0,
@@ -269,15 +321,112 @@ impl MediaPlayer {
             playback_speed: 1.0,
             hw_accel: HwAccelMode::Auto,
             is_playing: false,
-            manual_clock_secs: 0.0,
-            last_tick: std::time::Instant::now(),
-            stepped_while_paused: false,
             audio_filter: None,
             video_filter: None,
             playback_started_at: Instant::now(),
             last_error: None,
-            embedded_subs_rx: None,
-            auto_select_subtitle: false,
+            mpv: None,
+            window_id: None,
+            wakeup: None,
+            extra_options: Vec::new(),
+            volume: 1.0,
+            muted: false,
+            audio_delay_ms: 0,
+            audio_ids: Vec::new(),
+            sub_ids: Vec::new(),
+            last_tracks: Vec::new(),
+            pending_sidecars: Vec::new(),
+            pending_seek: None,
+            seen_loaded_seq: 0,
+            loaded: false,
+            at_eof: false,
+            time_secs: 0.0,
+            hwdec_current: String::new(),
+        }
+    }
+
+    /// Native window (HWND/XID) mpv should draw into. Must be called before the first load;
+    /// without it mpv runs headless (`vo=null`).
+    pub fn attach_window(&mut self, wid: i64) {
+        if self.mpv.is_some() && self.window_id != Some(wid) {
+            log::warn!("attach_window ignored: mpv is already running");
+            return;
+        }
+        self.window_id = Some(wid);
+    }
+
+    /// Called from an mpv thread when events are pending (e.g. `ctx.request_repaint()`).
+    pub fn set_wakeup(&mut self, f: Arc<dyn Fn() + Send + Sync>) {
+        if let Some(m) = &self.mpv {
+            let f2 = f.clone();
+            m.set_wakeup(Box::new(move || f2()));
+        }
+        self.wakeup = Some(f);
+    }
+
+    /// Extra mpv option applied when the engine is created (e.g. `ao=null` in tests).
+    pub fn set_init_option(&mut self, key: &str, value: &str) {
+        self.extra_options.push((key.to_string(), value.to_string()));
+    }
+
+    /// Whether the engine could be created (libmpv found). Creates it on first call.
+    pub fn engine_available(&mut self) -> Result<(), String> {
+        self.ensure_mpv().map(|_| ())
+    }
+
+    /// Live perf counters from mpv (for the P3 overlay).
+    pub fn perf_stats(&self) -> Option<mpv::PerfStats> {
+        self.mpv.as_ref().map(|m| m.state().stats)
+    }
+
+    fn ensure_mpv(&mut self) -> Result<&Mpv, String> {
+        if self.mpv.is_none() {
+            let prefs = PlaybackPrefs { hwdec: self.hw_accel.mpv_value().into(), ..Default::default() };
+            let mut opts: Vec<(&str, String)> = match self.window_id {
+                Some(w) => build_init_options(&prefs, Some(w)),
+                None => build_headless_options(&prefs),
+            };
+            for (k, v) in &self.extra_options {
+                opts.push((k.as_str(), v.clone()));
+            }
+            mpv::debug_log(&format!("Mpv::new opts: {opts:?}"));
+            let mpv = Mpv::new(&opts).map_err(|e| {
+                mpv::debug_log(&format!("Mpv::new error: {e}"));
+                format!("Video engine unavailable: {e}")
+            })?;
+            if let Some(f) = &self.wakeup {
+                let f = f.clone();
+                mpv.set_wakeup(Box::new(move || f()));
+            }
+            let _ = mpv.set("volume", (self.volume * 100.0) as f64);
+            let _ = mpv.set("mute", self.muted);
+            if (self.playback_speed - 1.0).abs() > f32::EPSILON {
+                let _ = mpv.set("speed", self.playback_speed as f64);
+            }
+            if self.audio_delay_ms != 0 {
+                let _ = mpv.set("audio-delay", self.audio_delay_ms as f64 / 1000.0);
+            }
+            self.mpv = Some(mpv);
+            self.apply_audio_filter();
+            self.apply_video_filter();
+        }
+        Ok(self.mpv.as_ref().expect("mpv created above"))
+    }
+
+    fn apply_audio_filter(&self) {
+        if let Some(m) = &self.mpv {
+            let _ = m.set("af", mpv_af_value(self.audio_filter.as_deref()));
+        }
+    }
+
+    fn apply_video_filter(&self) {
+        if let Some(m) = &self.mpv {
+            let (adj, vf) = translate_video_filter(self.video_filter.as_deref());
+            let _ = m.set("brightness", adj.brightness);
+            let _ = m.set("contrast", adj.contrast);
+            let _ = m.set("saturation", adj.saturation);
+            let _ = m.set("gamma", adj.gamma);
+            let _ = m.set("vf", vf);
         }
     }
 
@@ -289,6 +438,7 @@ impl MediaPlayer {
     pub fn load_file<P: AsRef<Path>>(&mut self, path: P) -> Result<(), String> {
         let path_buf = path.as_ref().to_path_buf();
         let result = self.load_file_inner(path_buf.clone());
+        mpv::debug_log(&format!("load_file({}) -> {:?}", path_buf.display(), result));
         if let Err(e) = &result {
             // Don't keep playing the previous file under the new playlist selection.
             self.unload();
@@ -304,219 +454,167 @@ impl MediaPlayer {
     fn load_file_inner(&mut self, path_buf: PathBuf) -> Result<(), String> {
         let info = MediaInfo::probe(&path_buf)?;
         info.validate()?;
-
-        self.stop();
+        self.ensure_mpv()?;
 
         self.current_file = Some(path_buf.clone());
         self.duration_secs = info.duration_seconds();
-        self.media_info = Some(info.clone());
-        self.manual_clock_secs = 0.0;
-        self.last_tick = std::time::Instant::now();
-        self.stepped_while_paused = false;
-
+        self.media_info = Some(info);
         self.subtitles.clear();
+        self.sub_ids.clear();
+        self.audio_ids.clear();
+        self.last_tracks.clear();
         self.active_subtitle_track = None;
-        self.auto_select_subtitle = true;
+        self.active_audio_track = 0;
+        self.loaded = false;
+        self.at_eof = false;
+        self.time_secs = 0.0;
+        self.pending_seek = None;
+        self.pending_sidecars =
+            if is_url(&path_buf) { Vec::new() } else { subtitle::find_sidecar_subtitles(&path_buf) };
 
-        // Sidecar files next to the media (movie.srt, movie.en.srt, ...) load instantly.
-        for sidecar in subtitle::find_sidecar_subtitles(&path_buf) {
-            if let Ok(track) = SubtitleTrack::from_file(&sidecar) {
-                self.subtitles.push(track);
-            }
-        }
-        if !self.subtitles.is_empty() {
-            self.active_subtitle_track = Some(0);
-            self.auto_select_subtitle = false;
-        }
-
-        // Embedded text tracks need a full demux pass, so extract them off the UI thread and
-        // attach them as they arrive (see `poll_background`).
-        let embedded: Vec<(usize, String, String)> = info
-            .subtitle_streams()
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| !subtitle::is_bitmap_subtitle_codec(s.codec_name.as_deref()))
-            .map(|(idx, s)| {
-                let tag = |key: &str| s.tags.as_ref().and_then(|t| t.get(key)).and_then(|v| v.as_str());
-                let lang = tag("language").unwrap_or("Unknown").to_string();
-                let name = tag("title").map(str::to_string).unwrap_or_else(|| format!("Track {}", idx + 1));
-                (s.index, name, lang)
-            })
-            .collect();
-        self.embedded_subs_rx = None;
-        if !embedded.is_empty() {
-            let (tx, rx) = crossbeam_channel::unbounded();
-            let media = path_buf.clone();
-            std::thread::spawn(move || {
-                for (stream_index, name, lang) in embedded {
-                    if let Ok(track) = SubtitleTrack::from_embedded(&media, stream_index, name, lang) {
-                        if tx.send(track).is_err() {
-                            break; // another file was loaded meanwhile
-                        }
-                    }
-                }
-            });
-            self.embedded_subs_rx = Some(rx);
-        }
-
-        self.start_playback_at(0.0);
-
+        let target = if is_url(&path_buf) {
+            path_buf.to_string_lossy().to_string()
+        } else {
+            std::path::absolute(&path_buf).unwrap_or(path_buf).to_string_lossy().to_string()
+        };
+        let mpv = self.mpv.as_ref().expect("ensure_mpv succeeded");
+        let _ = mpv.set("pause", false);
+        let _ = mpv.set("aid", "auto".to_string());
+        let _ = mpv.set("sid", "auto".to_string());
+        mpv.command(&["loadfile", &target, "replace"]).map_err(|e| e.to_string())?;
+        self.playback_started_at = Instant::now();
+        self.is_playing = true;
         Ok(())
     }
 
-    /// Attaches results from background work (embedded subtitle extraction). Call once per frame.
+    /// Pumps mpv events and mirrors the cached state into the public fields.
+    /// Call once per frame (cheap).
     pub fn poll_background(&mut self) {
-        let Some(rx) = &self.embedded_subs_rx else { return };
-        let mut disconnected = false;
-        loop {
-            match rx.try_recv() {
-                Ok(track) => {
-                    self.subtitles.push(track);
-                    if self.auto_select_subtitle && self.active_subtitle_track.is_none() {
-                        self.active_subtitle_track = Some(self.subtitles.len() - 1);
-                    }
-                    self.auto_select_subtitle = false;
+        self.sync();
+    }
+
+    fn sync(&mut self) {
+        let Some(mpv) = self.mpv.as_ref() else { return };
+        mpv.pump_events();
+        let st = mpv.state();
+
+        if st.file_loaded_seq != self.seen_loaded_seq {
+            self.seen_loaded_seq = st.file_loaded_seq;
+            self.loaded = true;
+            let sidecars = std::mem::take(&mut self.pending_sidecars);
+            for (i, p) in sidecars.iter().enumerate() {
+                let flag = if i == 0 { "select" } else { "auto" };
+                if let Err(e) = mpv.command(&["sub-add", &p.to_string_lossy(), flag]) {
+                    log::warn!("sub-add {} failed: {e}", p.display());
                 }
-                Err(crossbeam_channel::TryRecvError::Empty) => break,
-                Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                    disconnected = true;
-                    break;
+            }
+            // Same default as before: show the first subtitle when nothing else is selected.
+            if sidecars.is_empty() && !st.tracks.iter().any(|t| t.kind == "sub" && t.selected) {
+                if let Some(t) = st.tracks.iter().find(|t| t.kind == "sub") {
+                    let _ = mpv.set("sid", t.id);
+                }
+            }
+            if let Some(t) = self.pending_seek.take() {
+                let _ = mpv.command(&["seek", &format!("{t:.3}"), "absolute+exact"]);
+            }
+        }
+
+        if self.loaded {
+            if st.duration > 0.0 {
+                self.duration_secs = st.duration;
+            }
+            self.time_secs = st.time_pos;
+        }
+        self.at_eof = st.eof;
+        self.hwdec_current = st.stats.hwdec_current.clone();
+
+        if st.tracks != self.last_tracks {
+            self.last_tracks = st.tracks.clone();
+            self.audio_ids.clear();
+            self.sub_ids.clear();
+            self.subtitles.clear();
+            self.active_subtitle_track = None;
+            for t in &st.tracks {
+                match t.kind.as_str() {
+                    "audio" => {
+                        if t.selected {
+                            self.active_audio_track = self.audio_ids.len();
+                        }
+                        self.audio_ids.push(t.id);
+                    }
+                    "sub" => {
+                        if t.selected {
+                            self.active_subtitle_track = Some(self.sub_ids.len());
+                        }
+                        let n = self.sub_ids.len() + 1;
+                        self.subtitles.push(SubtitleTrack {
+                            id: t.id as usize,
+                            name: if !t.title.is_empty() {
+                                t.title.clone()
+                            } else if t.external {
+                                "External subtitle".to_string()
+                            } else {
+                                format!("Track {n}")
+                            },
+                            language: if !t.lang.is_empty() {
+                                t.lang.clone()
+                            } else if t.external {
+                                "External".to_string()
+                            } else {
+                                "Unknown".to_string()
+                            },
+                            is_external: t.external,
+                            cues: Vec::new(),
+                        });
+                        self.sub_ids.push(t.id);
+                    }
+                    _ => {}
                 }
             }
         }
-        if disconnected {
-            self.embedded_subs_rx = None;
+
+        if let Some(msg) = mpv.take_end_error() {
+            let name = self
+                .current_file
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
+            self.last_error = Some(format!("Cannot play {name}: {msg}"));
+            self.unload();
         }
     }
 
-    fn has_audio_stream(&self) -> bool {
-        self.media_info.as_ref().is_some_and(|m| !m.audio_streams().is_empty())
-    }
-
-    /// True once every active decode pipeline has reached end of stream and the audio buffer
-    /// has drained, i.e. the current item has played to the end.
+    /// True once the current item has played to the end.
     pub fn is_finished(&self) -> bool {
-        if self.current_file.is_none() {
-            return false;
-        }
-        let video_active = self.video_decoder.has_worker();
-        let audio_active = self.has_audio_stream() && self.audio_engine.is_some();
-        if !video_active && !audio_active {
-            return self.duration_secs > 0.5 && self.manual_clock_secs >= self.duration_secs - 0.05;
-        }
-        let video_done = !video_active || self.video_decoder.is_finished();
-        let audio_done = !audio_active || self.audio_engine.as_ref().is_some_and(|a| a.is_drained());
-        video_done && audio_done
+        self.current_file.is_some() && self.loaded && self.at_eof
     }
 
     /// The decoder actually in use, which differs from `hw_accel` after a software fallback.
     pub fn effective_hw_accel(&self) -> HwAccelMode {
-        if self.video_decoder.fell_back_to_software() {
+        if self.loaded && self.hwdec_current == "no" {
             HwAccelMode::Software
         } else {
             self.hw_accel
         }
     }
 
-    /// Sets the equalizer filter chain and restarts playback at the current position.
+    /// Sets the equalizer filter chain (applied live through mpv's `af`).
     pub fn set_audio_filter(&mut self, filter: Option<String>) {
         if self.audio_filter == filter {
             return;
         }
         self.audio_filter = filter;
-        self.restart_in_place();
+        self.apply_audio_filter();
     }
 
-    /// Sets the color-adjustment filter chain and restarts playback at the current position.
+    /// Sets the colour-adjustment filter chain (applied live).
     pub fn set_video_filter(&mut self, filter: Option<String>) {
         if self.video_filter == filter {
             return;
         }
         self.video_filter = filter;
-        self.restart_in_place();
-    }
-
-    fn restart_in_place(&mut self) {
-        if self.current_file.is_none() {
-            return;
-        }
-        let was_playing = self.is_playing;
-        let cur = self.current_time_secs();
-        self.start_playback_at(cur);
-        if !was_playing {
-            self.pause();
-        }
-    }
-
-    pub fn start_playback_at(&mut self, seek_secs: f64) {
-        let path = match &self.current_file {
-            Some(p) => p.clone(),
-            None => return,
-        };
-
-        self.manual_clock_secs = seek_secs;
-        self.last_tick = std::time::Instant::now();
-        self.playback_started_at = Instant::now();
-
-        let has_audio = self
-            .media_info
-            .as_ref()
-            .map_or(false, |m| !m.audio_streams().is_empty());
-
-        if let Some(audio) = &mut self.audio_engine {
-            if has_audio {
-                audio.start_playback(
-                    path.clone(),
-                    seek_secs,
-                    self.playback_speed,
-                    Some(self.active_audio_track),
-                    self.audio_filter.clone(),
-                );
-            } else {
-                audio.stop();
-            }
-        }
-
-        if let Some(info) = &self.media_info {
-            if let Some((w, h)) = info.video_dimensions() {
-                let fps = info.fps();
-
-                let audio_clock_fn: Option<Arc<dyn Fn() -> f64 + Send + Sync>> =
-                    if let Some(ref audio) = self.audio_engine {
-                        if has_audio {
-                            let state_clone = Arc::clone(&audio.state);
-                            Some(Arc::new(move || {
-                                let offset_ms =
-                                    state_clone.seek_offset_ms.load(std::sync::atomic::Ordering::SeqCst) as f64;
-                                let samples =
-                                    state_clone.samples_played.load(std::sync::atomic::Ordering::SeqCst) as f64;
-                                let sr = state_clone.sample_rate as f64;
-                                let ch = state_clone.channels as f64;
-                                let sp = *state_clone.speed.lock() as f64;
-                                (offset_ms / 1000.0) + (samples / (ch * sr)) * sp
-                            }))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    };
-
-                self.video_decoder.start(
-                    path,
-                    w,
-                    h,
-                    fps,
-                    seek_secs,
-                    self.playback_speed,
-                    self.hw_accel,
-                    self.video_filter.clone(),
-                    audio_clock_fn,
-                );
-            }
-        }
-
-        self.is_playing = true;
+        self.apply_video_filter();
     }
 
     pub fn toggle_play(&mut self) {
@@ -529,35 +627,27 @@ impl MediaPlayer {
 
     pub fn pause(&mut self) {
         self.is_playing = false;
-        if let Some(audio) = &self.audio_engine {
-            audio.pause();
+        if let Some(m) = &self.mpv {
+            let _ = m.set("pause", true);
         }
-        self.video_decoder.pause();
     }
 
     pub fn resume(&mut self) {
         self.is_playing = true;
-        self.last_tick = std::time::Instant::now();
-        if self.stepped_while_paused {
-            self.stepped_while_paused = false;
-            let cur = self.current_time_secs();
-            self.start_playback_at(cur);
-            return;
+        if let Some(m) = &self.mpv {
+            let _ = m.set("pause", false);
         }
-        if let Some(audio) = &self.audio_engine {
-            audio.resume();
-        }
-        self.video_decoder.resume();
     }
 
     pub fn stop(&mut self) {
         self.is_playing = false;
-        self.stepped_while_paused = false;
-        if let Some(audio) = &mut self.audio_engine {
-            audio.stop();
+        self.loaded = false;
+        self.at_eof = false;
+        self.time_secs = 0.0;
+        self.pending_seek = None;
+        if let Some(m) = &self.mpv {
+            let _ = m.command(&["stop"]);
         }
-        self.video_decoder.stop();
-        self.manual_clock_secs = 0.0;
     }
 
     /// Stops playback and forgets the current file, leaving the player idle.
@@ -567,90 +657,101 @@ impl MediaPlayer {
         self.media_info = None;
         self.duration_secs = 0.0;
         self.subtitles.clear();
+        self.sub_ids.clear();
+        self.audio_ids.clear();
+        self.last_tracks.clear();
         self.active_subtitle_track = None;
-        self.embedded_subs_rx = None;
+        self.pending_sidecars.clear();
     }
 
+    fn seek_with(&mut self, target_secs: f64, mode: &str) {
+        let max = if self.duration_secs > 0.0 { self.duration_secs } else { f64::MAX };
+        let t = target_secs.clamp(0.0, max);
+        self.time_secs = t;
+        if !self.loaded {
+            self.pending_seek = Some(t);
+            return;
+        }
+        if let Some(m) = &self.mpv {
+            let _ = m.command(&["seek", &format!("{t:.3}"), mode]);
+        }
+    }
+
+    /// Frame-accurate seek.
     pub fn seek(&mut self, target_secs: f64) {
-        let clamped = target_secs.clamp(0.0, self.duration_secs.max(0.1));
-        self.stepped_while_paused = false;
-        self.start_playback_at(clamped);
+        self.seek_with(target_secs, "absolute+exact");
+    }
+
+    /// Keyframe seek for scrubbing: fast, lands on the nearest keyframe.
+    pub fn seek_fast(&mut self, target_secs: f64) {
+        self.seek_with(target_secs, "absolute+keyframes");
     }
 
     pub fn step_frame(&mut self, forward: bool) {
         if self.is_playing {
             self.pause();
         }
-        self.stepped_while_paused = true;
-
-        let fps = self.media_info.as_ref().map_or(30.0, |m| m.fps());
-        let frame_duration = 1.0 / fps;
-
-        if forward {
-            if self.video_decoder.is_running() {
-                self.video_decoder.step_forward();
-                self.manual_clock_secs = (self.manual_clock_secs + frame_duration).min(self.duration_secs);
-            } else {
-                let cur = self.current_time_secs();
-                let target = (cur + frame_duration).min(self.duration_secs);
-                self.start_playback_at(target);
-                self.pause();
-            }
-        } else {
-            let cur = self.current_time_secs();
-            let target = (cur - frame_duration).max(0.0);
-            self.start_playback_at(target);
-            self.pause();
+        if !self.loaded {
+            return;
+        }
+        if let Some(m) = &self.mpv {
+            let _ = m.command(&[if forward { "frame-step" } else { "frame-back-step" }]);
         }
     }
 
     pub fn set_speed(&mut self, speed: f32) {
         let speed = speed.clamp(0.25, 3.0);
         self.playback_speed = speed;
-        let cur = self.current_time_secs();
-        self.start_playback_at(cur);
+        if let Some(m) = &self.mpv {
+            let _ = m.set("speed", speed as f64);
+        }
     }
 
     pub fn set_hw_accel(&mut self, mode: HwAccelMode) {
         self.hw_accel = mode;
-        let cur = self.current_time_secs();
-        self.start_playback_at(cur);
+        if let Some(m) = &self.mpv {
+            let _ = m.set("hwdec", mode.mpv_value().to_string());
+        }
     }
 
     pub fn set_volume(&mut self, vol: f32) {
-        if let Some(audio) = &self.audio_engine {
-            audio.set_volume(vol);
+        self.volume = vol.clamp(0.0, 2.0);
+        if let Some(m) = &self.mpv {
+            let _ = m.set("volume", (self.volume * 100.0) as f64);
         }
     }
 
     pub fn get_volume(&self) -> f32 {
-        self.audio_engine
-            .as_ref()
-            .map_or(1.0, |a| a.get_volume())
+        self.volume
     }
 
     pub fn toggle_mute(&mut self) {
-        if let Some(audio) = &self.audio_engine {
-            audio.set_muted(!audio.is_muted());
+        self.muted = !self.muted;
+        if let Some(m) = &self.mpv {
+            let _ = m.set("mute", self.muted);
         }
     }
 
     pub fn is_muted(&self) -> bool {
-        self.audio_engine.as_ref().map_or(false, |a| a.is_muted())
+        self.muted
     }
 
     pub fn set_audio_delay(&mut self, delay_ms: i64) {
-        if let Some(audio) = &self.audio_engine {
-            audio.set_delay(delay_ms);
+        self.audio_delay_ms = delay_ms;
+        if let Some(m) = &self.mpv {
+            let _ = m.set("audio-delay", delay_ms as f64 / 1000.0);
         }
     }
 
     pub fn get_audio_delay(&self) -> i64 {
-        self.audio_engine.as_ref().map_or(0, |a| a.get_delay())
+        self.audio_delay_ms
     }
 
     pub fn set_subtitle_delay(&mut self, delay_ms: i64) {
         self.subtitle_delay_ms = delay_ms;
+        if let Some(m) = &self.mpv {
+            let _ = m.set("sub-delay", delay_ms as f64 / 1000.0);
+        }
     }
 
     pub fn get_subtitle_delay(&self) -> i64 {
@@ -658,155 +759,138 @@ impl MediaPlayer {
     }
 
     pub fn load_external_subtitle<P: AsRef<Path>>(&mut self, path: P) -> Result<(), String> {
-        let track = SubtitleTrack::from_file(path).inspect_err(|e| self.last_error = Some(e.clone()))?;
-        self.subtitles.push(track);
-        self.active_subtitle_track = Some(self.subtitles.len() - 1);
-        self.auto_select_subtitle = false;
-        Ok(())
+        let path = path.as_ref();
+        let result = if !path.is_file() {
+            Err(format!("Subtitle file not found: {}", path.display()))
+        } else if self.mpv.is_none() || !self.loaded {
+            Err("Open a video before loading subtitles".to_string())
+        } else {
+            self.mpv
+                .as_ref()
+                .expect("checked above")
+                .command(&["sub-add", &path.to_string_lossy(), "select"])
+                .map_err(|e| format!("Failed to load subtitle: {e}"))
+        };
+        result.inspect_err(|e| self.last_error = Some(e.clone()))
     }
 
     pub fn select_audio_track(&mut self, track_idx: usize) {
         self.active_audio_track = track_idx;
-        let cur = self.current_time_secs();
-        self.start_playback_at(cur);
+        // Audio ids come from the track list; before it arrives mpv numbers them from 1.
+        let id = self.audio_ids.get(track_idx).copied().unwrap_or(track_idx as i64 + 1);
+        if let Some(m) = &self.mpv {
+            let _ = m.set("aid", id);
+        }
     }
 
     pub fn select_subtitle_track(&mut self, track_idx: Option<usize>) {
         self.active_subtitle_track = track_idx;
-        self.auto_select_subtitle = false;
+        let Some(m) = &self.mpv else { return };
+        match track_idx.and_then(|i| self.sub_ids.get(i).copied()) {
+            Some(id) => {
+                let _ = m.set("sid", id);
+            }
+            None => {
+                let _ = m.set("sid", "no".to_string());
+            }
+        }
     }
 
     pub fn current_time_secs(&mut self) -> f64 {
-        let has_audio = self
-            .media_info
-            .as_ref()
-            .map_or(false, |m| !m.audio_streams().is_empty());
-
-        if self.is_playing {
-            if let Some(audio) = &self.audio_engine {
-                if has_audio {
-                    return audio.current_time_secs().min(self.duration_secs);
-                }
-            }
-
-            let elapsed = self.last_tick.elapsed().as_secs_f64() * (self.playback_speed as f64);
-            self.last_tick = std::time::Instant::now();
-            self.manual_clock_secs += elapsed;
-        } else if let Some(frame) = self.video_decoder.get_latest_frame() {
-            self.manual_clock_secs = frame.pts_secs;
-        }
-
-        self.manual_clock_secs.min(self.duration_secs)
+        self.sync();
+        let max = if self.duration_secs > 0.0 { self.duration_secs } else { f64::MAX };
+        self.time_secs.clamp(0.0, max)
     }
 
+    /// Subtitles are rendered by mpv, so the app has no text to paint.
     pub fn get_active_subtitle_text(&mut self) -> Option<String> {
-        let cur_time = self.current_time_secs();
-        let track_idx = self.active_subtitle_track?;
-        let track = self.subtitles.get(track_idx)?;
-        let cur_ms = (cur_time * 1000.0) as i64 + self.subtitle_delay_ms;
-        track.get_text_at(cur_ms)
+        None
     }
 
     pub fn get_visualizer(&self) -> [f32; 16] {
-        self.audio_engine
-            .as_ref()
-            .map_or([0.0; 16], |a| a.get_visualizer())
+        // P2: lavfi-complex visualizer (showfreqs/showwaves) drawn by mpv.
+        [0.0; 16]
     }
 
-    pub fn take_screenshot(
-        &self,
-        output_dir: &Path,
-        format: ScreenshotFormat,
-    ) -> Result<PathBuf, String> {
-        let frame = self
-            .video_decoder
-            .get_latest_frame()
-            .ok_or_else(|| "No video frame available to screenshot".to_string())?;
-
+    pub fn take_screenshot(&self, output_dir: &Path, format: ScreenshotFormat) -> Result<PathBuf, String> {
+        let mpv = self.mpv.as_ref().filter(|_| self.loaded).ok_or("No video frame available to screenshot")?;
         if !output_dir.exists() {
             std::fs::create_dir_all(output_dir)
                 .map_err(|e| format!("Failed to create folder {}: {e}", output_dir.display()))?;
         }
-
         let prefix = self
             .current_file
             .as_ref()
             .and_then(|p| p.file_stem())
             .and_then(|s| s.to_str())
             .unwrap_or("snapshot");
-
         let safe_prefix: String = prefix
             .chars()
             .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
             .collect();
 
         use std::time::{SystemTime, UNIX_EPOCH};
-        let epoch_millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis();
+        let epoch_millis = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
+        let stem = format!("{safe_prefix}_{:.2}s_{epoch_millis}", self.time_secs);
+        let path = output_dir.join(format!("{stem}.{}", format.extension()));
 
-        let filename = format!("{safe_prefix}_{:.2}s_{epoch_millis}.{}", frame.pts_secs, format.extension());
-        let path = output_dir.join(&filename);
-
-        match format {
-            ScreenshotFormat::Jpg => {
-                let rgb_data: Vec<u8> = frame
-                    .rgba_data
-                    .chunks_exact(4)
-                    .flat_map(|c| [c[0], c[1], c[2]])
-                    .collect();
-                image::save_buffer_with_format(
-                    &path,
-                    &rgb_data,
-                    frame.width,
-                    frame.height,
-                    image::ExtendedColorType::Rgb8,
-                    image::ImageFormat::Jpeg,
-                )
-                .map_err(|e| format!("Failed to save JPG screenshot: {e}"))?;
-            }
-            ScreenshotFormat::Png => {
-                image::save_buffer_with_format(
-                    &path,
-                    &frame.rgba_data,
-                    frame.width,
-                    frame.height,
-                    image::ExtendedColorType::Rgba8,
-                    image::ImageFormat::Png,
-                )
-                .map_err(|e| format!("Failed to save PNG screenshot: {e}"))?;
-            }
-            ScreenshotFormat::Bmp => {
-                let rgb_data: Vec<u8> = frame
-                    .rgba_data
-                    .chunks_exact(4)
-                    .flat_map(|c| [c[0], c[1], c[2]])
-                    .collect();
-                image::save_buffer_with_format(
-                    &path,
-                    &rgb_data,
-                    frame.width,
-                    frame.height,
-                    image::ExtendedColorType::Rgb8,
-                    image::ImageFormat::Bmp,
-                )
-                .map_err(|e| format!("Failed to save BMP screenshot: {e}"))?;
-            }
+        // mpv writes jpg/png; BMP is converted from a PNG.
+        let (mpv_fmt, mpv_path) = match format {
+            ScreenshotFormat::Jpg => ("jpg", path.clone()),
+            ScreenshotFormat::Png => ("png", path.clone()),
+            ScreenshotFormat::Bmp => ("png", output_dir.join(format!("{stem}.tmp.png"))),
+        };
+        let _ = mpv.set("screenshot-format", mpv_fmt.to_string());
+        mpv.command(&["screenshot-to-file", &mpv_path.to_string_lossy(), "video"])
+            .map_err(|e| format!("Screenshot failed: {e}"))?;
+        if format == ScreenshotFormat::Bmp {
+            let img = image::open(&mpv_path).map_err(|e| format!("Failed to read screenshot: {e}"))?;
+            let res = img
+                .to_rgb8()
+                .save_with_format(&path, image::ImageFormat::Bmp)
+                .map_err(|e| format!("Failed to save BMP screenshot: {e}"));
+            let _ = std::fs::remove_file(&mpv_path);
+            res?;
         }
-
+        if !path.exists() {
+            return Err("Screenshot failed: no file was written".to_string());
+        }
         Ok(path)
     }
 
     pub fn take_snapshot(&self) -> Result<PathBuf, String> {
         self.take_screenshot(&default_pictures_dir(), ScreenshotFormat::Jpg)
     }
+}
 
-    pub fn take_new_video_frame(&self) -> Option<VideoFrame> {
-        self.video_decoder.take_new_frame()
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn af_wraps_in_lavfi() {
+        assert_eq!(mpv_af_value(None), "");
+        assert_eq!(
+            mpv_af_value(Some("volume=-2.0dB,equalizer=f=31:t=o:w=1:g=6.0")),
+            "lavfi=[volume=-2.0dB,equalizer=f=31:t=o:w=1:g=6.0]"
+        );
     }
 
-    pub fn get_latest_video_frame(&self) -> Option<VideoFrame> {
-        self.video_decoder.get_latest_frame()
+    #[test]
+    fn eq_maps_to_native_adjustments() {
+        let f = video_adjust_filter(0.1, 1.2, 0.5, 1.0);
+        let (adj, vf) = translate_video_filter(f.as_deref());
+        assert_eq!(vf, "");
+        assert_eq!(adj, VideoAdjust { brightness: 10, contrast: 20, saturation: -50, gamma: 0 });
+        let (adj, _) = translate_video_filter(Some("eq=gamma=8.0"));
+        assert_eq!(adj.gamma, 100);
+        assert_eq!(translate_video_filter(None), (VideoAdjust::default(), String::new()));
+    }
+
+    #[test]
+    fn other_filters_go_to_lavfi() {
+        let (adj, vf) = translate_video_filter(Some("eq=contrast=1.5,hflip,unsharp"));
+        assert_eq!(adj.contrast, 50);
+        assert_eq!(vf, "lavfi=[hflip,unsharp]");
     }
 }

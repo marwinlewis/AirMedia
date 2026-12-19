@@ -6,7 +6,7 @@ use super::icons::{icon_button, pill_button, Icon, PillStyle};
 use super::preferences_dialog::PreferencesState;
 use super::theme::Theme;
 use super::window_chrome;
-use crate::media::decoder::HwAccelMode;
+use crate::media::HwAccelMode;
 use crate::media::MediaPlayer;
 use crate::playlist::RepeatMode;
 use eframe::egui::{

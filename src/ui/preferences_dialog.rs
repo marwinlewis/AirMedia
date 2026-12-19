@@ -1,6 +1,6 @@
 use super::controls::section_label;
 use super::dialog::{setting_row, show_dialog};
-use crate::media::decoder::HwAccelMode;
+use crate::media::HwAccelMode;
 use crate::media::{default_pictures_dir, MediaPlayer, ScreenshotFormat};
 use eframe::egui::{self, Ui};
 use std::path::PathBuf;
