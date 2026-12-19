@@ -24,10 +24,18 @@ param(
     [string]$Version = "",
     [switch]$BundleFfmpeg = $false,
     [switch]$SkipTests = $false,
-    [switch]$CreateZip = $true
+    [switch]$CreateZip = $true,
+    [switch]$SkipLibMpv = $false
 )
 
 $ErrorActionPreference = "Stop"
+
+# libmpv (LGPL-2.1+ build only; never ship the GPL variant - the app is MIT).
+# To bump: pick a new release at https://github.com/zhongfly/mpv-winbuild/releases,
+# use the "mpv-dev-lgpl-x86_64-*.7z" asset, update the URL and SHA256 (Get-FileHash),
+# and update the tag in THIRD_PARTY_NOTICES.md.
+$LibMpvUrl    = "https://github.com/zhongfly/mpv-winbuild/releases/download/2026-12-19-af46702b05/mpv-dev-lgpl-x86_64-20261219-git-af46702b05.7z"
+$LibMpvSha256 = "af91fbd64da407caa519c5df7ac045e7306bba08fe71e839b154d835d08012c3"
 
 $ProjectRoot = (Resolve-Path "$PSScriptRoot\..").Path
 Set-Location $ProjectRoot
@@ -70,6 +78,46 @@ $RustVersion = rustc --version
 $CargoVersion = cargo --version
 Write-Host "  $RustVersion" -ForegroundColor Gray
 Write-Host "  $CargoVersion" -ForegroundColor Gray
+
+# Download (cached), verify and extract libmpv-2.dll into target\release.
+function Get-LibMpv {
+    $CacheDir = Join-Path $ProjectRoot "target\libmpv-cache"
+    $Archive = Join-Path $CacheDir ([IO.Path]::GetFileName($LibMpvUrl))
+    $RelDir = Join-Path $ProjectRoot "target\release"
+    New-Item -ItemType Directory -Path $CacheDir, $RelDir -Force | Out-Null
+
+    if (-not (Test-Path $Archive)) {
+        Write-Host "  Downloading $LibMpvUrl" -ForegroundColor Gray
+        Invoke-WebRequest -Uri $LibMpvUrl -OutFile $Archive -UseBasicParsing
+    }
+    $Actual = (Get-FileHash -Path $Archive -Algorithm SHA256).Hash
+    if ($Actual -ne $LibMpvSha256.ToUpper()) {
+        Remove-Item -Force $Archive
+        Write-Error "libmpv archive SHA256 mismatch (expected $LibMpvSha256, got $Actual). Deleted bad download."
+    }
+
+    $Extract = Join-Path $CacheDir "extract"
+    if (Test-Path $Extract) { Remove-Item -Recurse -Force $Extract }
+    New-Item -ItemType Directory -Path $Extract -Force | Out-Null
+
+    $SevenZip = Get-Command "7z.exe" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+    if (-not $SevenZip -and (Test-Path "C:\Program Files\7-Zip\7z.exe")) { $SevenZip = "C:\Program Files\7-Zip\7z.exe" }
+    if ($SevenZip) {
+        & $SevenZip e -y "-o$Extract" $Archive "libmpv-2.dll" | Out-Null
+    } else {
+        # Windows' bsdtar can read 7z archives.
+        & "$env:SystemRoot\System32\tar.exe" -xf $Archive -C $Extract "libmpv-2.dll"
+    }
+    $Dll = Join-Path $Extract "libmpv-2.dll"
+    if (-not (Test-Path $Dll)) { Write-Error "libmpv-2.dll was not extracted from $Archive" }
+    Copy-Item $Dll (Join-Path $RelDir "libmpv-2.dll") -Force
+    Write-Host "  [OK] libmpv-2.dll -> $RelDir" -ForegroundColor Green
+}
+
+if (-not $SkipLibMpv) {
+    Write-Host "[1b/6] Fetching libmpv (LGPL)..." -ForegroundColor Yellow
+    Get-LibMpv
+}
 
 # 2. Run Test Suite
 if (-not $SkipTests) {
@@ -142,6 +190,10 @@ New-Item -ItemType Directory -Path (Join-Path $ProjectRoot "dist") -Force | Out-
 Write-Host "[4/6] Staging distribution files in $DistDir..." -ForegroundColor Yellow
 Copy-Item $ExeSource (Join-Path $DistDir "airmedia.exe") -Force
 Copy-Item (Join-Path $ProjectRoot "README.md") (Join-Path $DistDir "README.md") -Force
+Copy-Item (Join-Path $ProjectRoot "THIRD_PARTY_NOTICES.md") (Join-Path $DistDir "THIRD_PARTY_NOTICES.md") -Force
+$MpvDll = Join-Path $ProjectRoot "target\release\libmpv-2.dll"
+if (-not (Test-Path $MpvDll)) { Write-Error "libmpv-2.dll missing from target\release (do not use -SkipLibMpv for release builds)." }
+Copy-Item $MpvDll (Join-Path $DistDir "libmpv-2.dll") -Force
 if (Test-Path (Join-Path $ProjectRoot "LICENSE")) {
     Copy-Item (Join-Path $ProjectRoot "LICENSE") (Join-Path $DistDir "LICENSE") -Force
 }

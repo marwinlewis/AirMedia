@@ -392,7 +392,7 @@ impl MediaPlayer {
             mpv::debug_log(&format!("Mpv::new opts: {opts:?}"));
             let mpv = Mpv::new(&opts).map_err(|e| {
                 mpv::debug_log(&format!("Mpv::new error: {e}"));
-                format!("Video engine unavailable: {e}")
+                format!("Playback engine unavailable: {e}")
             })?;
             if let Some(f) = &self.wakeup {
                 let f = f.clone();
