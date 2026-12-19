@@ -25,6 +25,8 @@ ringbuf = "0.6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp"] }
 resvg = { version = "0.50", default-features = false }
 log = "0.4"
+libloading = "0.8"
+raw-window-handle = "0.6"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 eframe = { version = "0.37.0", default-features = true }
@@ -33,6 +35,9 @@ rfd = "0.17.2"
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["android-native-activity"] }
 android-activity = { version = "0.6.1", features = ["native-activity"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"

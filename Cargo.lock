@@ -154,13 +154,16 @@ dependencies = [
  "crossbeam-channel",
  "eframe",
  "image",
+ "libloading",
  "log",
  "parking_lot 0.13.0",
+ "raw-window-handle",
  "resvg",
  "rfd",
  "ringbuf",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
  "winres",
 ]
 

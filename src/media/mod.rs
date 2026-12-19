@@ -2,6 +2,7 @@ pub mod audio;
 pub mod clip_export;
 pub mod decoder;
 pub mod dependency;
+pub mod mpv;
 pub mod probe;
 pub mod subtitle;
 
