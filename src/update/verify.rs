@@ -4,7 +4,10 @@
 /// minisign public keys (the `RW…` line of `minisign.pub`) trusted to sign releases.
 /// Keep the previous key here for one release when rotating (see docs/RELEASING.md).
 /// While this is empty the updater can still notify, but refuses to install anything.
-pub const PUBLIC_KEYS: &[&str] = &[];
+pub const PUBLIC_KEYS: &[&str] = &[
+    // C98A7DA17B2491A4 (Ed25519, created 2026-12-19)
+    "RWSkkSR7oX2KySd61u9VlecvU6toC3DjYiZuhRgVakAIuaEBWkqWTcnw",
+];
 
 pub type Sha256Hash = [u8; 32];
 
@@ -84,6 +87,14 @@ mod tests {
 
     const SUMS: &str = "ABCDEF0123456789abcdef0123456789ABCDEF0123456789abcdef0123456789  airmedia-v1.0.0-windows-x64-setup.exe\n\
         0000000000000000000000000000000000000000000000000000000000000001 *airmedia-v1.0.0-linux-x86_64.tar.gz\n";
+
+    #[test]
+    fn embedded_keys_parse() {
+        assert!(!PUBLIC_KEYS.is_empty());
+        for k in PUBLIC_KEYS {
+            minisign_verify::PublicKey::from_base64(k).expect("valid minisign Ed25519 public key");
+        }
+    }
 
     #[test]
     fn accepts_valid_signature() {
