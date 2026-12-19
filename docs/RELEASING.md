@@ -10,8 +10,11 @@ never installed.
 1. Install minisign (`winget install jedisct1.minisign`, `brew install minisign`, or `apt install minisign`).
 2. Generate an unencrypted key pair (the GitHub secret store protects it):
    ```
-   minisign -G -W -p airmedia.pub -s airmedia.key
+   minisign -G -E -W -p airmedia.pub -s airmedia.key
    ```
+   `-E` is required with minisign 2.x: its default SLH-DSA keys ("minisign2") are not understood
+   by CI's minisign 0.12 or by the app's verifier. The `.pub` comment must read
+   `minisign public key`, not `minisign2 public key`.
 3. In GitHub → Settings → Secrets and variables → Actions, add `MINISIGN_SECRET_KEY` with the
    full contents of `airmedia.key`.
 4. Copy the second line of `airmedia.pub` (starts with `RW`) into `PUBLIC_KEYS` in
