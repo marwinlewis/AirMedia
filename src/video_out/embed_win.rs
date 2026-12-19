@@ -51,8 +51,8 @@ pub struct EmbedWin {
 
 impl EmbedWin {
     /// Creates the child window inside the eframe main window.
-    pub fn new(frame: &eframe::Frame) -> Result<Self, String> {
-        let parent = match frame.window_handle().map_err(|e| e.to_string())?.as_raw() {
+    pub fn new(window: &impl HasWindowHandle) -> Result<Self, String> {
+        let parent = match window.window_handle().map_err(|e| e.to_string())?.as_raw() {
             RawWindowHandle::Win32(h) => h.hwnd.get() as HWND,
             other => return Err(format!("unsupported window handle: {other:?}")),
         };

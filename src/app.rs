@@ -1,6 +1,6 @@
 use crate::ab_loop::AbLoop;
 use crate::library::{display_title, library_signature, Library};
-use crate::media::decoder::HwAccelMode;
+use crate::media::HwAccelMode;
 use crate::media::{is_url, MediaPlayer};
 use crate::persistence::SessionState;
 use crate::playlist::{Playlist, RepeatMode};
@@ -54,8 +54,6 @@ pub struct AirMediaApp {
     pub player: MediaPlayer,
     pub playlist: Playlist,
     pub canvas: VideoCanvas,
-    mpv_spike: Option<crate::video_out::spike::Spike>,
-    mpv_spike_tried: bool,
     pub controls: ControlsView,
     pub show_playlist: bool,
     pub show_info: bool,
@@ -108,6 +106,13 @@ pub struct AirMediaApp {
     pub show_clip_dialog: bool,
     pub clip_dialog_state: Option<crate::ui::clip_dialog::ClipDialogState>,
     pub clip_export: Option<crate::media::clip_export::ClipExportJob>,
+    /// Where the video should be drawn this frame (set by the player screen, applied at the end).
+    video_rect: Option<Rect>,
+    video_window_tried: bool,
+    // Declared last on purpose: fields drop in order, so `player` (and its mpv) is destroyed
+    // before the child window mpv renders into.
+    #[cfg(windows)]
+    embed: Option<crate::video_out::embed_win::EmbedWin>,
 }
 
 impl AirMediaApp {
@@ -142,8 +147,6 @@ impl AirMediaApp {
             player,
             playlist,
             canvas: VideoCanvas::new(),
-            mpv_spike: None,
-            mpv_spike_tried: false,
             controls: ControlsView::new(),
             show_playlist: false,
             show_info: false,
@@ -186,6 +189,10 @@ impl AirMediaApp {
             show_clip_dialog: false,
             clip_dialog_state: None,
             clip_export: None,
+            video_rect: None,
+            video_window_tried: false,
+            #[cfg(windows)]
+            embed: None,
         }
     }
 
@@ -196,6 +203,40 @@ impl AirMediaApp {
     /// A toast that stays long enough to read an error message.
     pub fn set_error_toast(&mut self, msg: impl Into<String>) {
         self.toast = Some((msg.into(), Instant::now(), 4.0));
+    }
+
+    /// Creates the native video window inside `window` and hands it to mpv, and wires mpv's
+    /// wakeup to a repaint. Call once at startup, before any file is loaded.
+    pub fn attach_video_window(&mut self, window: &impl raw_window_handle::HasWindowHandle, ctx: &egui::Context) {
+        self.video_window_tried = true;
+        let ctx = ctx.clone();
+        self.player.set_wakeup(std::sync::Arc::new(move || ctx.request_repaint()));
+        #[cfg(windows)]
+        match crate::video_out::embed_win::EmbedWin::new(window) {
+            Ok(win) => {
+                self.player.attach_window(win.hwnd());
+                self.embed = Some(win);
+            }
+            Err(e) => log::error!("video window unavailable, playing without picture: {e}"),
+        }
+        // P5: X11 embed / render API; elsewhere mpv runs headless (audio only) for now.
+        #[cfg(not(windows))]
+        let _ = window;
+    }
+
+    /// Shows the native video window over `video_rect` when a video should be visible.
+    #[cfg(windows)]
+    fn apply_video_window(&mut self, ctx: &egui::Context) {
+        let blocked = self.any_dialog_open();
+        let Some(win) = self.embed.as_mut() else { return };
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        match self.video_rect.take() {
+            Some(rect) if !minimized && !blocked => {
+                win.set_visible(true);
+                win.set_rect(rect, ctx.pixels_per_point());
+            }
+            _ => win.set_visible(false),
+        }
     }
 
     pub fn toggle_clip_mode(&mut self) {
@@ -336,7 +377,6 @@ impl AirMediaApp {
 
         if changed {
             self.ab_loop.clear();
-            self.canvas.clear();
             self.clip_mode = false;
             self.clip_range = None;
             self.clip_preview = false;
@@ -348,6 +388,11 @@ impl AirMediaApp {
             if current.is_some() {
                 self.view = View::Player;
             }
+            crate::media::mpv::debug_log(&format!(
+                "track_current_file: changed, current={:?}, view_is_player={}",
+                current,
+                self.view == View::Player
+            ));
             if let Some((old, pos, dur)) = self.tracked.take() {
                 if !is_url(&old) {
                     self.session.record_position(&old, pos, dur);
@@ -1097,11 +1142,6 @@ impl AirMediaApp {
 
         let current = self.player.current_file.clone();
         let up_next = self.playlist.current_item().map(|i| i.path.clone());
-        let is_video = self
-            .player
-            .media_info
-            .as_ref()
-            .is_some_and(|m| m.primary_video_stream().is_some());
         let mut cx = BrowseCx {
             library: &self.library,
             art: &mut self.artwork,
@@ -1112,7 +1152,7 @@ impl AirMediaApp {
             playlist_len: self.playlist.items.len(),
             playlist_open: self.show_playlist,
             is_fullscreen: self.is_fullscreen,
-            live_frame: self.canvas.texture.as_ref().filter(|_| is_video),
+            live_frame: None, // P2: no CPU-side frame with mpv; cover art / placeholder is shown
             logo: &mut self.logo_cache,
             levels,
             actions: &mut self.actions,
@@ -1145,7 +1185,7 @@ impl AirMediaApp {
                     path,
                     title,
                     subtitle,
-                    live_frame: self.canvas.texture.as_ref().filter(|_| is_video),
+                    live_frame: None, // P2: no CPU-side frame with mpv; cover art / placeholder is shown
                     art: &mut self.artwork,
                 },
             );
@@ -1177,6 +1217,7 @@ impl AirMediaApp {
         levels: [f32; 16],
     ) {
         let Some((title, sub_label)) = self.now_labels() else {
+            crate::media::mpv::debug_log("player_screen: no now_labels, back to Browse");
             self.view = View::Browse;
             return;
         };
@@ -1238,8 +1279,12 @@ impl AirMediaApp {
             )
         };
 
-        if let Some(spike) = self.mpv_spike.as_mut() {
-            spike.frame(canvas.rect, ctx.pixels_per_point());
+        if !audio_only && !self.show_playlist {
+            // P1 interim: the native video window always sits above egui, so keep it clear of
+            // the bottom controls. P2 replaces this with an overlay controls window.
+            let mut r = canvas.rect;
+            r.max.y = (r.max.y - bottom_controls_h).max(r.min.y);
+            self.video_rect = Some(r);
         }
 
         let touch = ctx.input(|i| i.has_touch_screen());
@@ -1386,11 +1431,10 @@ impl eframe::App for AirMediaApp {
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
-        if !self.mpv_spike_tried {
-            self.mpv_spike_tried = true;
-            if let Ok(path) = std::env::var(crate::video_out::spike::ENV_VAR) {
-                self.mpv_spike = crate::video_out::spike::Spike::try_new(frame, &ctx, &path);
-            }
+        #[cfg(windows)]
+        if self.embed.is_none() && !self.video_window_tried {
+            self.video_window_tried = true;
+            self.attach_video_window(&*frame, &ctx);
         }
 
         self.artwork.begin_frame(&ctx);
@@ -1429,11 +1473,6 @@ impl eframe::App for AirMediaApp {
             // Keep the decoder choice made via H / the settings chip for the next launch.
             self.preferences_state.hw_accel = self.player.hw_accel;
             self.preferences_state.save();
-        }
-
-        if let Some(frame) = self.player.take_new_video_frame() {
-            self.canvas.update_texture(&ctx, &frame);
-            ctx.request_repaint();
         }
 
         let (current_pointer, pressed) =
@@ -1636,6 +1675,8 @@ impl eframe::App for AirMediaApp {
         }
 
         window_chrome::paint_window_border(&ctx, self.is_fullscreen);
+        #[cfg(windows)]
+        self.apply_video_window(&ctx);
 
         if self.last_session_save.elapsed() >= SESSION_SAVE_INTERVAL
             || ctx.input(|i| i.viewport().close_requested())

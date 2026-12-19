@@ -294,8 +294,6 @@ fn test_probe_refuses_network_access_from_local_manifest() {
 
 #[test]
 fn test_filter_builders() {
-    use airmedia::media::audio::atempo_chain;
-    use airmedia::media::decoder::build_video_filter;
     use airmedia::media::{equalizer_filter, video_adjust_filter};
 
     assert_eq!(equalizer_filter(0.0, &[0.0; 10]), None);
@@ -309,13 +307,11 @@ fn test_filter_builders() {
     assert_eq!(video_adjust_filter(0.0, 1.0, 1.0, 1.0), None);
     assert!(video_adjust_filter(0.1, 1.0, 1.0, 1.0).unwrap().starts_with("eq=brightness=0.100"));
 
-    assert_eq!(atempo_chain(1.0), None);
-    assert_eq!(atempo_chain(0.25).as_deref(), Some("atempo=0.5,atempo=0.5000"));
-    assert_eq!(atempo_chain(0.2).as_deref(), Some("atempo=0.5,atempo=0.5,atempo=0.8000"));
-    assert_eq!(atempo_chain(2.5).as_deref(), Some("atempo=2.0,atempo=1.2500"));
-
-    assert_eq!(build_video_filter(640, 360, None), "scale=640:360");
-    assert_eq!(build_video_filter(640, 360, Some("eq=gamma=1.2")), "eq=gamma=1.2,scale=640:360");
+    // Translation to mpv's `af` / native video adjustments.
+    use airmedia::media::{mpv_af_value, translate_video_filter};
+    assert_eq!(mpv_af_value(Some("volume=-2.0dB")), "lavfi=[volume=-2.0dB]");
+    let (adj, vf) = translate_video_filter(video_adjust_filter(0.1, 1.0, 1.0, 1.0).as_deref());
+    assert_eq!((adj.brightness, vf.as_str()), (10, ""));
 }
 
 #[test]
@@ -362,7 +358,7 @@ fn test_session_resume_and_recent_files() {
 
 #[test]
 fn test_preferences_tolerate_missing_fields_and_shorten_unicode_paths() {
-    use airmedia::media::decoder::HwAccelMode;
+    use airmedia::media::HwAccelMode;
     use airmedia::ui::preferences_dialog::{shorten_path_label, PreferencesState};
 
     // Older preference files without newer keys must still load.

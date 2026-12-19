@@ -337,83 +337,62 @@ fn test_preferences_defaults_and_serialization() {
 fn test_media_player_step_frame_and_screenshot() {
     use airmedia::media::{check_dependencies, MediaPlayer, ScreenshotFormat};
     use std::path::PathBuf;
+    use std::time::{Duration, Instant};
 
     let test_file = PathBuf::from("test_media.mp4");
     if !test_file.exists() {
         return;
     }
-
-    let status = check_dependencies();
-    if !status.is_ready() {
-        // Codecs not installed on runner: verify that load_file fails gracefully rather than crashing
-        let mut player = MediaPlayer::new();
-        let load_res = player.load_file(&test_file);
-        assert!(
-            load_res.is_err(),
-            "load_file should fail gracefully when codecs are not installed"
-        );
-        let err = load_res.unwrap_err();
-        assert!(
-            err.contains("ffprobe") || err.contains("installed"),
-            "Error should indicate missing codecs: {err}"
-        );
+    if !check_dependencies().is_ready() {
+        // ffprobe (probing) is still required to load a file.
         return;
     }
 
+    // Headless (vo=null, ao=null): no window or audio device needed.
     let mut player = MediaPlayer::new();
-
-    let load_res = player.load_file(&test_file);
-    assert!(load_res.is_ok(), "Should load test_media.mp4");
-
-    let start_wait = std::time::Instant::now();
-    while player.get_latest_video_frame().is_none()
-        && start_wait.elapsed() < std::time::Duration::from_secs(10)
-    {
-        std::thread::sleep(std::time::Duration::from_millis(50));
+    player.set_init_option("ao", "null");
+    if let Err(e) = player.engine_available() {
+        eprintln!("skipping: libmpv not found ({e})");
+        return;
     }
-    assert!(
-        player.get_latest_video_frame().is_some(),
-        "Video frame should be ready within 10s"
-    );
+
+    player.load_file(&test_file).expect("Should load test_media.mp4");
+    let start = Instant::now();
+    while player.current_time_secs() <= 0.0 && start.elapsed() < Duration::from_secs(10) {
+        player.poll_background();
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(player.current_time_secs() > 0.0, "playback should start within 10s");
 
     player.pause();
     assert!(!player.is_playing);
 
-    let temp_dir = std::env::temp_dir().join("airmedia_test_shots");
-    let shot1 = player.take_screenshot(&temp_dir, ScreenshotFormat::Jpg);
-    assert!(
-        shot1.is_ok(),
-        "Screenshot 1 should succeed: {:?}",
-        shot1.err()
-    );
-    let path1 = shot1.unwrap();
-    assert!(
-        path1.exists(),
-        "Screenshot file should exist: {}",
-        path1.display()
-    );
+    let temp_dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("airmedia_test_shots");
+    let path1 = match player.take_screenshot(&temp_dir, ScreenshotFormat::Jpg) {
+        Ok(p) => p,
+        Err(e) => panic!("Screenshot 1 should succeed with vo=null: {e}"),
+    };
+    assert!(path1.exists(), "Screenshot file should exist: {}", path1.display());
     assert_eq!(path1.extension().and_then(|e| e.to_str()), Some("jpg"));
 
     let time_before = player.current_time_secs();
     player.step_frame(true);
-    std::thread::sleep(std::time::Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(300));
     let time_after = player.current_time_secs();
-    assert!(
-        time_after >= time_before,
-        "Stepping frame forward should advance time"
-    );
+    assert!(time_after > time_before, "Stepping a frame forward should advance time ({time_before} -> {time_after})");
 
-    let shot2 = player.take_screenshot(&temp_dir, ScreenshotFormat::Png);
-    assert!(shot2.is_ok(), "Screenshot 2 should succeed");
-    let path2 = shot2.unwrap();
-    assert!(
-        path2.exists(),
-        "PNG screenshot should exist: {}",
-        path2.display()
-    );
+    let path2 = player
+        .take_screenshot(&temp_dir, ScreenshotFormat::Png)
+        .expect("PNG screenshot should succeed");
+    assert!(path2.exists(), "PNG screenshot should exist: {}", path2.display());
     assert_eq!(path2.extension().and_then(|e| e.to_str()), Some("png"));
 
+    player.seek(0.0);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(player.current_time_secs() < time_after, "exact seek back to the start");
+
     player.stop();
+    assert!(!player.is_playing);
 
     let _ = std::fs::remove_file(path1);
     let _ = std::fs::remove_file(path2);

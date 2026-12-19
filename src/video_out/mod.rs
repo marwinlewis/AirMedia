@@ -4,7 +4,6 @@ use crate::media::mpv::Mpv;
 
 #[cfg(windows)]
 pub mod embed_win;
-pub mod spike;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {

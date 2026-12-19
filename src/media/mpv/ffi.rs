@@ -24,6 +24,7 @@ pub const FORMAT_NODE_MAP: c_int = 8;
 pub const FORMAT_BYTE_ARRAY: c_int = 9;
 
 // mpv_event_id
+pub const END_FILE_ERROR: c_int = 4;
 pub const EVENT_NONE: c_int = 0;
 pub const EVENT_SHUTDOWN: c_int = 1;
 pub const EVENT_LOG_MESSAGE: c_int = 2;
@@ -126,6 +127,15 @@ type FnGetPropertyString = unsafe extern "C" fn(MpvHandle, *const c_char) -> *mu
 type FnObserveProperty = unsafe extern "C" fn(MpvHandle, u64, *const c_char, c_int) -> c_int;
 type FnWaitEvent = unsafe extern "C" fn(MpvHandle, c_double) -> *mut MpvEvent;
 type FnSetWakeup = unsafe extern "C" fn(MpvHandle, Option<WakeupCb>, *mut c_void);
+type FnRequestLog = unsafe extern "C" fn(MpvHandle, *const c_char) -> c_int;
+
+#[repr(C)]
+pub struct MpvEventLogMessage {
+    pub prefix: *const c_char,
+    pub level: *const c_char,
+    pub text: *const c_char,
+}
+
 type FnFree = unsafe extern "C" fn(*mut c_void);
 type FnErrorString = unsafe extern "C" fn(c_int) -> *const c_char;
 type FnRenderCreate = unsafe extern "C" fn(*mut RenderContext, MpvHandle, *mut MpvRenderParam) -> c_int;
@@ -152,6 +162,7 @@ pub struct MpvLib {
     pub observe_property: FnObserveProperty,
     pub wait_event: FnWaitEvent,
     pub set_wakeup_callback: FnSetWakeup,
+    pub request_log_messages: FnRequestLog,
     pub free: FnFree,
     pub error_string: FnErrorString,
     pub render_context_create: Option<FnRenderCreate>,
@@ -268,6 +279,7 @@ fn load() -> Result<MpvLib, MpvError> {
         observe_property: sym!(lib, "mpv_observe_property"),
         wait_event: sym!(lib, "mpv_wait_event"),
         set_wakeup_callback: sym!(lib, "mpv_set_wakeup_callback"),
+        request_log_messages: sym!(lib, "mpv_request_log_messages"),
         free: sym!(lib, "mpv_free"),
         error_string: sym!(lib, "mpv_error_string"),
         render_context_create: opt_sym!(lib, "mpv_render_context_create"),

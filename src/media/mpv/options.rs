@@ -35,6 +35,18 @@ pub fn build_init_options(p: &PlaybackPrefs, wid: Option<i64>) -> Vec<(&'static 
         }
         None => o.push(("vo", "libmpv".into())),
     }
+    push_common(&mut o, p);
+    o
+}
+
+/// Options for a player without a video window (tests, audio-only/no-GUI use): `vo=null`.
+pub fn build_headless_options(p: &PlaybackPrefs) -> Vec<(&'static str, String)> {
+    let mut o: Vec<(&'static str, String)> = vec![("vo", "null".into())];
+    push_common(&mut o, p);
+    o
+}
+
+fn push_common(o: &mut Vec<(&'static str, String)>, p: &PlaybackPrefs) {
     for (k, v) in [
         ("keep-open", "yes"),
         ("idle", "yes"),
@@ -45,6 +57,9 @@ pub fn build_init_options(p: &PlaybackPrefs, wid: Option<i64>) -> Vec<(&'static 
         ("osc", "no"),
         ("osd-level", "0"),
         ("cursor-autohide", "no"),
+        ("ytdl", "no"),
+        ("audio-display", "no"),
+        ("volume-max", "200"),
     ] {
         o.push((k, v.into()));
     }
@@ -64,7 +79,6 @@ pub fn build_init_options(p: &PlaybackPrefs, wid: Option<i64>) -> Vec<(&'static 
     o.push(("cache", "yes".into()));
     o.push(("demuxer-max-bytes", "150MiB".into()));
     o.push(("screenshot-format", "png".into()));
-    o
 }
 
 #[cfg(test)]
@@ -73,6 +87,16 @@ mod tests {
 
     fn get<'a>(o: &'a [(&'static str, String)], k: &str) -> Option<&'a str> {
         o.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn headless_uses_null_vo_and_no_window_options() {
+        let o = build_headless_options(&PlaybackPrefs::default());
+        assert_eq!(get(&o, "vo"), Some("null"));
+        assert_eq!(get(&o, "wid"), None);
+        assert_eq!(get(&o, "gpu-api"), None);
+        assert_eq!(get(&o, "keep-open"), Some("yes"));
+        assert_eq!(get(&o, "hwdec"), Some("auto-safe"));
     }
 
     #[test]

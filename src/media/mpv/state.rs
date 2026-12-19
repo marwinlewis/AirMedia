@@ -7,6 +7,8 @@ pub struct Track {
     pub title: String,
     pub lang: String,
     pub selected: bool,
+    pub external: bool,
+    pub codec: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -34,8 +36,12 @@ pub struct MpvState {
     pub speed: f64,
     pub volume: f64,
     pub muted: bool,
-    /// Filled from `track-list` in P1.
+    /// Filled from `track-list`.
     pub tracks: Vec<Track>,
+    /// Incremented on every `file-loaded` event.
+    pub file_loaded_seq: u64,
+    /// Message of the last `end-file` with an error reason, until taken.
+    pub end_error: Option<String>,
     pub video_w: u32,
     pub video_h: u32,
     pub stats: PerfStats,
@@ -52,6 +58,8 @@ impl Default for MpvState {
             volume: 100.0,
             muted: false,
             tracks: Vec::new(),
+            file_loaded_seq: 0,
+            end_error: None,
             video_w: 0,
             video_h: 0,
             stats: PerfStats::default(),
