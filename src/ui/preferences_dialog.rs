@@ -18,6 +18,8 @@ pub struct PreferencesState {
     pub always_on_top: bool,
     pub last_clip_folder: Option<PathBuf>,
     pub last_clip_mode: crate::clip::ClipExportMode,
+    /// Look for a newer GitHub release at startup (at most once a day).
+    pub check_updates_on_startup: bool,
 }
 
 impl Default for PreferencesState {
@@ -32,6 +34,7 @@ impl Default for PreferencesState {
             always_on_top: false,
             last_clip_folder: None,
             last_clip_mode: crate::clip::ClipExportMode::Fast,
+            check_updates_on_startup: true,
         }
     }
 }
@@ -165,6 +168,14 @@ impl PreferencesDialog {
                             }
                         }
                     });
+            });
+
+            ui.add_space(10.0);
+            section_label(ui, "Updates");
+            setting_row(ui, "Check for updates on startup", |ui| {
+                if ui.checkbox(&mut prefs.check_updates_on_startup, "").changed() {
+                    changed = true;
+                }
             });
 
             if changed {

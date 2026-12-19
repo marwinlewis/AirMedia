@@ -233,6 +233,24 @@ jobs:
           echo "=== Consolidated Checksums ==="
           cat SHA256SUMS.txt
 
+      # The in-app updater refuses any download whose SHA256SUMS.txt is not signed by this key.
+      - name: Sign SHA256SUMS.txt (minisign)
+        env:
+          MINISIGN_SECRET_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+        run: |
+          if [ -z "${MINISIGN_SECRET_KEY}" ]; then
+            echo "::error::MINISIGN_SECRET_KEY secret is not set; see docs/RELEASING.md"
+            exit 1
+          fi
+          sudo apt-get install -y minisign
+          KEY="${RUNNER_TEMP}/minisign.key"
+          printf '%s\n' "${MINISIGN_SECRET_KEY}" > "${KEY}"
+          chmod 600 "${KEY}"
+          minisign -S -s "${KEY}" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.minisig \
+            -t "AirMedia ${GITHUB_REF_NAME} ${GITHUB_SHA}"
+          rm -f "${KEY}"
+          cat dist/SHA256SUMS.txt.minisig
+
       - name: Determine Release Tag & Title
         env:
           # Passed through the environment, never interpolated into the script, so a crafted
@@ -267,6 +285,7 @@ jobs:
             dist/*.apk
             dist/*.sha256
             dist/SHA256SUMS.txt
+            dist/SHA256SUMS.txt.minisig
           draft: ${{ inputs.draft || false }}
           prerelease: ${{ inputs.prerelease || false }}
           generate_release_notes: true

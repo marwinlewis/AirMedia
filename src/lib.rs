@@ -8,6 +8,7 @@ pub mod persistence;
 pub mod playlist;
 pub mod shortcuts;
 pub mod ui;
+pub mod update;
 pub mod video_out;
 
 #[cfg(target_os = "android")]

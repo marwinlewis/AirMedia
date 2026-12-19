@@ -25,10 +25,19 @@ resvg = { version = "0.50", default-features = false }
 log = "0.4"
 libloading = "0.8"
 raw-window-handle = "0.6"
+# In-app updater (src/update): GitHub Releases over HTTPS, SHA-256 + minisign verification.
+# ring provider instead of ureq's default aws-lc-rs: no cmake/nasm needed on Windows/Android.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+sha2 = "0.10"
+semver = "1"
+minisign-verify = "0.2"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 eframe = { version = "0.37.0", default-features = true }
 rfd = "0.17.2"
+# Trust the OS certificate store, so HTTPS-scanning antivirus / corporate proxies still work.
+ureq = { version = "3", default-features = false, features = ["platform-verifier"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.37.0", default-features = false, features = ["android-native-activity"] }
@@ -39,6 +48,11 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Wind
 
 [target.'cfg(windows)'.build-dependencies]
 winres = "0.1"
+
+[dev-dependencies]
+ed25519-dalek = "2"
+blake2 = "0.10"
+base64 = "0.22"
 
 [profile.release]
 opt-level = 3
