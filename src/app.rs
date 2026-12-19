@@ -54,6 +54,8 @@ pub struct AirMediaApp {
     pub player: MediaPlayer,
     pub playlist: Playlist,
     pub canvas: VideoCanvas,
+    mpv_spike: Option<crate::video_out::spike::Spike>,
+    mpv_spike_tried: bool,
     pub controls: ControlsView,
     pub show_playlist: bool,
     pub show_info: bool,
@@ -140,6 +142,8 @@ impl AirMediaApp {
             player,
             playlist,
             canvas: VideoCanvas::new(),
+            mpv_spike: None,
+            mpv_spike_tried: false,
             controls: ControlsView::new(),
             show_playlist: false,
             show_info: false,
@@ -1234,6 +1238,10 @@ impl AirMediaApp {
             )
         };
 
+        if let Some(spike) = self.mpv_spike.as_mut() {
+            spike.frame(canvas.rect, ctx.pixels_per_point());
+        }
+
         let touch = ctx.input(|i| i.has_touch_screen());
         if canvas.double_clicked() {
             self.toggle_fullscreen(ctx);
@@ -1375,8 +1383,15 @@ impl AirMediaApp {
 }
 
 impl eframe::App for AirMediaApp {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        if !self.mpv_spike_tried {
+            self.mpv_spike_tried = true;
+            if let Ok(path) = std::env::var(crate::video_out::spike::ENV_VAR) {
+                self.mpv_spike = crate::video_out::spike::Spike::try_new(frame, &ctx, &path);
+            }
+        }
 
         self.artwork.begin_frame(&ctx);
         self.handle_shortcuts(&ctx);
