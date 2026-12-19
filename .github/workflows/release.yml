@@ -244,8 +244,17 @@ jobs:
           fi
           sudo apt-get install -y minisign
           KEY="${RUNNER_TEMP}/minisign.key"
-          printf '%s\n' "${MINISIGN_SECRET_KEY}" > "${KEY}"
+          # Secrets pasted on Windows carry CRLF and stray blank lines, which minisign can't parse.
+          printf '%s\n' "${MINISIGN_SECRET_KEY}" | tr -d '\r' | sed '/^[[:space:]]*$/d' > "${KEY}"
           chmod 600 "${KEY}"
+          minisign -v || true
+          # Safe diagnostics: line count and the (public) comment line only, never the key itself.
+          echo "key file lines: $(wc -l < "${KEY}") (expected 2)"
+          head -n1 "${KEY}" | cut -c1-40
+          if ! head -n1 "${KEY}" | grep -q '^untrusted comment:'; then
+            echo "::error::MINISIGN_SECRET_KEY must be the whole airmedia.key file, starting with 'untrusted comment:'"
+            exit 1
+          fi
           minisign -S -s "${KEY}" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.minisig \
             -t "AirMedia ${GITHUB_REF_NAME} ${GITHUB_SHA}"
           rm -f "${KEY}"
