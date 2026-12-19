@@ -26,9 +26,9 @@ pub enum MpvError {
 impl fmt::Display for MpvError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::LibraryNotFound(d) => write!(f, "libmpv was not found ({d})"),
+            Self::LibraryNotFound(d) => write!(f, "The playback engine (libmpv-2.dll) is missing. Please reinstall AirMedia ({d})"),
             Self::AbiMismatch { found_major } => {
-                write!(f, "unsupported libmpv API version (major {found_major}, need 2)")
+                write!(f, "The playback engine (libmpv) is an unsupported version (major {found_major}, need 2). Please reinstall AirMedia")
             }
             Self::MissingSymbol(s) => write!(f, "libmpv is missing symbol {s}"),
             Self::CreateFailed => write!(f, "mpv_create failed"),

@@ -65,7 +65,7 @@ if (-not (Test-Path $InstallDir)) {
 Copy-Item $SourceExe (Join-Path $InstallDir "airmedia.exe") -Force
 $InstalledExe = Join-Path $InstallDir "airmedia.exe"
 
-foreach ($file in @("README.md", "LICENSE", "icon.png")) {
+foreach ($file in @("libmpv-2.dll", "THIRD_PARTY_NOTICES.md", "README.md", "LICENSE", "icon.png")) {
     $src = Join-Path $SourceDir $file
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $InstallDir $file) -Force
