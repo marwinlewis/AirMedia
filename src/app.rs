@@ -1283,10 +1283,15 @@ impl AirMediaApp {
         };
 
         if !audio_only && !self.show_playlist {
-            // P1 interim: the native video window always sits above egui, so keep it clear of
-            // the bottom controls. P2 replaces this with an overlay controls window.
+            // P1 interim: the native video window always sits above egui, so while the controls
+            // are shown keep it clear of the top bar (back/menu/window buttons) and the bottom
+            // controls; once they fade out the video fills the whole canvas. P2 replaces this
+            // with an overlay controls window.
             let mut r = canvas.rect;
-            r.max.y = (r.max.y - bottom_controls_h).max(r.min.y);
+            if opacity > 0.001 {
+                r.min.y = r.min.y.max(top_rect.max.y);
+                r.max.y = (r.max.y - bottom_controls_h).max(r.min.y);
+            }
             self.video_rect = Some(r);
         }
 
