@@ -956,6 +956,7 @@ impl ControlsView {
             let x = (rail.min.x + rail.width() * f)
                 .clamp(rail.min.x + size.x / 2.0, rail.max.x - size.x / 2.0);
             let bubble = Rect::from_center_size(Pos2::new(x, rail.min.y - 20.0), size);
+            crate::video_out::overlay::mark(ui.ctx(), bubble);
             painter.rect_filled(bubble, Theme::radius_sm(), Theme::black(230));
             painter.galley(bubble.center() - galley.size() / 2.0, galley, Theme::TEXT);
         }

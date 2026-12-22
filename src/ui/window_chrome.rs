@@ -11,7 +11,9 @@ use eframe::egui::{
 /// Custom window chrome is active on desktop platforms; Android uses its native activity.
 pub const CUSTOM_CHROME: bool = !cfg!(target_os = "android");
 
-const RESIZE_EDGE: f32 = 5.0;
+const RESIZE_EDGE: f32 = 6.0;
+/// Corners reach further along each edge so diagonal resizing is easy to hit.
+const RESIZE_CORNER: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 struct ChromeMetrics {
@@ -147,33 +149,55 @@ fn resize_hit(ctx: &egui::Context, is_fullscreen: bool) -> Option<(ResizeDirecti
     }
     let pos = ctx.input(|i| i.pointer.hover_pos())?;
     let rect = ctx.viewport_rect();
-    let left = pos.x <= rect.min.x + RESIZE_EDGE;
-    let right = pos.x >= rect.max.x - RESIZE_EDGE;
-    let top = pos.y <= rect.min.y + RESIZE_EDGE;
-    let bottom = pos.y >= rect.max.y - RESIZE_EDGE;
+    resize_direction(rect, pos)
+}
 
-    match (left, right, top, bottom) {
-        (true, _, true, _) => Some((ResizeDirection::NorthWest, CursorIcon::ResizeNwSe)),
-        (_, true, true, _) => Some((ResizeDirection::NorthEast, CursorIcon::ResizeNeSw)),
-        (true, _, _, true) => Some((ResizeDirection::SouthWest, CursorIcon::ResizeNeSw)),
-        (_, true, _, true) => Some((ResizeDirection::SouthEast, CursorIcon::ResizeNwSe)),
-        (true, _, _, _) => Some((ResizeDirection::West, CursorIcon::ResizeHorizontal)),
-        (_, true, _, _) => Some((ResizeDirection::East, CursorIcon::ResizeHorizontal)),
-        (_, _, true, _) => Some((ResizeDirection::North, CursorIcon::ResizeVertical)),
-        (_, _, _, true) => Some((ResizeDirection::South, CursorIcon::ResizeVertical)),
-        _ => None,
+fn resize_direction(rect: Rect, pos: Pos2) -> Option<(ResizeDirection, CursorIcon)> {
+    if !rect.shrink(RESIZE_EDGE).contains(pos) {
+        let near = |a: f32, b: f32| (a - b).abs() <= RESIZE_CORNER;
+        let left = near(pos.x, rect.min.x);
+        let right = near(pos.x, rect.max.x);
+        let top = near(pos.y, rect.min.y);
+        let bottom = near(pos.y, rect.max.y);
+        return match (left, right, top, bottom) {
+            (true, _, true, _) => Some((ResizeDirection::NorthWest, CursorIcon::ResizeNwSe)),
+            (_, true, true, _) => Some((ResizeDirection::NorthEast, CursorIcon::ResizeNeSw)),
+            (true, _, _, true) => Some((ResizeDirection::SouthWest, CursorIcon::ResizeNeSw)),
+            (_, true, _, true) => Some((ResizeDirection::SouthEast, CursorIcon::ResizeNwSe)),
+            (true, _, _, _) => Some((ResizeDirection::West, CursorIcon::ResizeHorizontal)),
+            (_, true, _, _) => Some((ResizeDirection::East, CursorIcon::ResizeHorizontal)),
+            (_, _, true, _) => Some((ResizeDirection::North, CursorIcon::ResizeVertical)),
+            (_, _, _, true) => Some((ResizeDirection::South, CursorIcon::ResizeVertical)),
+            _ => None,
+        };
     }
+    None
+}
+
+fn resize_press_id() -> Id {
+    Id::unique("window_chrome_resize_press")
+}
+
+/// True while the latest primary press is one that started a window resize. The widget under the
+/// edge sees that press too, so click handlers there should ignore it.
+pub fn is_resize_press(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(resize_press_id())).unwrap_or(false)
 }
 
 /// Handles edge/corner resize cursors and drag initiation when unmaximized and not fullscreen.
 /// Call before laying out panels so edge presses win over background drag areas.
 pub fn handle_edge_resize(ctx: &egui::Context, is_fullscreen: bool) {
-    if ctx.egui_is_using_pointer() || Popup::is_any_open(ctx) {
-        return;
+    let pressed = ctx.input(|i| i.pointer.primary_pressed());
+    // On the press frame egui already counts the widget under the edge (video, background) as in
+    // use, so only a drag that started earlier may block resizing.
+    let busy = Popup::is_any_open(ctx) || (!pressed && ctx.egui_is_using_pointer());
+    let hit = if busy { None } else { resize_hit(ctx, is_fullscreen) };
+    if pressed {
+        ctx.data_mut(|d| d.insert_temp(resize_press_id(), hit.is_some()));
     }
-    if let Some((dir, cursor)) = resize_hit(ctx, is_fullscreen) {
+    if let Some((dir, cursor)) = hit {
         ctx.set_cursor_icon(cursor);
-        if ctx.input(|i| i.pointer.primary_pressed()) {
+        if pressed {
             ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
         }
     }
@@ -249,5 +273,24 @@ fn paint_caption_glyph(painter: &Painter, c: Pos2, kind: CaptionButton, color: C
             painter.line_segment([Pos2::new(c.x - half, c.y - half), Pos2::new(c.x + half, c.y + half)], close_stroke);
             painter.line_segment([Pos2::new(c.x + half, c.y - half), Pos2::new(c.x - half, c.y + half)], close_stroke);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resize_edges_and_corners() {
+        let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(400.0, 300.0));
+        let dir = |x, y| resize_direction(rect, Pos2::new(x, y)).map(|(d, _)| d);
+        assert_eq!(dir(200.0, 150.0), None);
+        assert_eq!(dir(10.0, 10.0), None); // inside the corner, but not on an edge
+        assert_eq!(dir(2.0, 150.0), Some(ResizeDirection::West));
+        assert_eq!(dir(399.0, 150.0), Some(ResizeDirection::East));
+        assert_eq!(dir(200.0, 1.0), Some(ResizeDirection::North));
+        assert_eq!(dir(200.0, 298.0), Some(ResizeDirection::South));
+        assert_eq!(dir(12.0, 2.0), Some(ResizeDirection::NorthWest));
+        assert_eq!(dir(398.0, 290.0), Some(ResizeDirection::SouthEast));
     }
 }

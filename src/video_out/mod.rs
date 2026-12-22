@@ -3,7 +3,19 @@
 use crate::media::mpv::Mpv;
 
 #[cfg(windows)]
+pub mod composition;
+#[cfg(windows)]
 pub mod embed_win;
+pub mod overlay;
+
+/// True when egui is composited above the video, so the picture can fill the window behind the
+/// controls. Otherwise the video covers egui and has to be kept clear of it.
+pub fn ui_above_video() -> bool {
+    #[cfg(windows)]
+    return composition::active();
+    #[cfg(not(windows))]
+    false
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutputKind {

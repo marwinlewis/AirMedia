@@ -42,10 +42,14 @@ fn main() -> eframe::Result<()> {
         .with_drag_and_drop(true)
         .with_icon(Arc::new(load_app_icon()));
 
-    let native_options = eframe::NativeOptions {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut native_options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
+
+    #[cfg(windows)]
+    airmedia::video_out::composition::configure(&mut native_options);
 
     eframe::run_native(
         APP_NAME,

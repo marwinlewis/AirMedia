@@ -8,6 +8,8 @@ pub mod subtitle;
 pub use clip_export::{show_in_folder, ClipExportJob, ClipExportPoll};
 
 pub use hwaccel::HwAccelMode;
+
+use crate::ui::canvas::AspectRatioMode;
 use mpv::{build_headless_options, build_init_options, Mpv, PlaybackPrefs, Track};
 use probe::MediaInfo;
 use subtitle::SubtitleTrack;
@@ -280,6 +282,8 @@ pub struct MediaPlayer {
     pub audio_filter: Option<String>,
     /// ffmpeg video filter chain (colour adjustments); mapped to mpv properties / `vf`.
     pub video_filter: Option<String>,
+    aspect_mode: AspectRatioMode,
+    subtitle_position: i64,
     /// When the current file was loaded; used to detect media that fails instantly.
     pub playback_started_at: Instant,
     last_error: Option<String>,
@@ -323,6 +327,8 @@ impl MediaPlayer {
             is_playing: false,
             audio_filter: None,
             video_filter: None,
+            aspect_mode: AspectRatioMode::default(),
+            subtitle_position: 100,
             playback_started_at: Instant::now(),
             last_error: None,
             mpv: None,
@@ -409,6 +415,8 @@ impl MediaPlayer {
             self.mpv = Some(mpv);
             self.apply_audio_filter();
             self.apply_video_filter();
+            self.apply_aspect_mode();
+            self.apply_subtitle_position();
         }
         Ok(self.mpv.as_ref().expect("mpv created above"))
     }
@@ -416,6 +424,38 @@ impl MediaPlayer {
     fn apply_audio_filter(&self) {
         if let Some(m) = &self.mpv {
             let _ = m.set("af", mpv_af_value(self.audio_filter.as_deref()));
+        }
+    }
+
+    /// How the picture is fitted into the video area. Cheap to call every frame.
+    pub fn set_aspect_mode(&mut self, mode: AspectRatioMode) {
+        if self.aspect_mode != mode {
+            self.aspect_mode = mode;
+            self.apply_aspect_mode();
+        }
+    }
+
+    /// Vertical subtitle position in percent (100 = bottom), so they can clear visible controls.
+    pub fn set_subtitle_position(&mut self, percent: i64) {
+        if self.subtitle_position != percent {
+            self.subtitle_position = percent;
+            self.apply_subtitle_position();
+        }
+    }
+
+    fn apply_subtitle_position(&self) {
+        if let Some(m) = &self.mpv {
+            let _ = m.set("sub-pos", self.subtitle_position as f64);
+        }
+    }
+
+    fn apply_aspect_mode(&self) {
+        if let Some(m) = &self.mpv {
+            let (aspect, keep, panscan, unscaled) = self.aspect_mode.mpv_values();
+            let _ = m.set("video-aspect-override", aspect.to_string());
+            let _ = m.set("keepaspect", keep);
+            let _ = m.set("panscan", panscan);
+            let _ = m.set("video-unscaled", unscaled.to_string());
         }
     }
 
