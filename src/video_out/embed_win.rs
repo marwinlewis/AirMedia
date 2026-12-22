@@ -6,7 +6,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::ptr::{null, null_mut};
 use std::sync::Once;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
+use windows_sys::Win32::Graphics::Gdi::{
+    CombineRgn, CreateRectRgn, DeleteObject, GetStockObject, SetWindowRgn, BLACK_BRUSH, RGN_DIFF,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -43,10 +45,21 @@ fn register_class() {
     });
 }
 
+/// Window size and the rects (child pixels) cut out of it.
+type Region = ((i32, i32), Vec<(i32, i32, i32, i32)>);
+
+/// Larger than any window; the parent clips it.
+const BACKDROP_SIZE: i32 = 16384;
+
 pub struct EmbedWin {
     hwnd: HWND,
+    /// Always-visible black window under the video. Where egui is see-through it hides the
+    /// desktop while the video window or egui's surface lags behind a resize or screen change.
+    backdrop: Option<HWND>,
     last: Option<(i32, i32, i32, i32)>,
     visible: bool,
+    /// Window size and cut-out rects (child pixels) of the region last applied.
+    region: Option<Region>,
 }
 
 impl EmbedWin {
@@ -57,26 +70,31 @@ impl EmbedWin {
             other => return Err(format!("unsupported window handle: {other:?}")),
         };
         register_class();
-        let hwnd = unsafe {
-            CreateWindowExW(
+        let create = |size: i32| unsafe {
+            let hwnd = CreateWindowExW(
                 0,
                 CLASS_NAME.as_ptr(),
                 null(),
                 WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
                 0,
                 0,
-                1,
-                1,
+                size,
+                size,
                 parent,
                 null_mut(),
                 GetModuleHandleW(null()),
                 null(),
-            )
+            );
+            (!hwnd.is_null()).then_some(hwnd)
         };
-        if hwnd.is_null() {
-            return Err("CreateWindowExW failed".into());
+        let hwnd = create(1).ok_or("CreateWindowExW failed")?;
+        let backdrop = super::ui_above_video().then(|| create(BACKDROP_SIZE)).flatten();
+        if let Some(b) = backdrop {
+            unsafe {
+                SetWindowPos(b, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         }
-        Ok(Self { hwnd, last: None, visible: true })
+        Ok(Self { hwnd, backdrop, last: None, visible: true, region: None })
     }
 
     /// Native handle for mpv's `wid` option.
@@ -101,6 +119,45 @@ impl EmbedWin {
         unsafe {
             SetWindowPos(self.hwnd, null_mut(), x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
         }
+    }
+
+    /// Cuts `holes` (egui points, window coordinates) out of the video so egui overlays drawn
+    /// there show through. Call after [`Self::set_rect`]; no-op if nothing changed.
+    pub fn set_holes(&mut self, holes: &[eframe::egui::Rect], ppp: f32) {
+        let Some((x, y, w, h)) = self.last else { return };
+        let px: Vec<(i32, i32, i32, i32)> = holes
+            .iter()
+            .map(|r| {
+                (
+                    (r.min.x * ppp).floor() as i32 - x,
+                    (r.min.y * ppp).floor() as i32 - y,
+                    (r.max.x * ppp).ceil() as i32 - x,
+                    (r.max.y * ppp).ceil() as i32 - y,
+                )
+            })
+            .filter(|&(l, t, r, b)| r > l && b > t)
+            .collect();
+        let key = (if px.is_empty() { (0, 0) } else { (w, h) }, px);
+        if self.region.as_ref() == Some(&key) {
+            return;
+        }
+        unsafe {
+            if key.1.is_empty() {
+                SetWindowRgn(self.hwnd, null_mut(), 1);
+            } else {
+                let rgn = CreateRectRgn(0, 0, w, h);
+                for &(l, t, r, b) in &key.1 {
+                    let hole = CreateRectRgn(l, t, r, b);
+                    CombineRgn(rgn, rgn, hole, RGN_DIFF);
+                    DeleteObject(hole);
+                }
+                // The system owns `rgn` from here on.
+                if SetWindowRgn(self.hwnd, rgn, 1) == 0 {
+                    DeleteObject(rgn);
+                }
+            }
+        }
+        self.region = Some(key);
     }
 
     pub fn set_visible(&mut self, v: bool) {
@@ -135,6 +192,9 @@ impl Drop for EmbedWin {
         // Owners must drop `Mpv` first so mpv stops rendering into this window.
         unsafe {
             DestroyWindow(self.hwnd);
+            if let Some(b) = self.backdrop {
+                DestroyWindow(b);
+            }
         }
     }
 }

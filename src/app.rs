@@ -230,13 +230,23 @@ impl AirMediaApp {
     /// Shows the native video window over `video_rect` when a video should be visible.
     #[cfg(windows)]
     fn apply_video_window(&mut self, ctx: &egui::Context) {
-        let blocked = self.any_dialog_open();
         let Some(win) = self.embed.as_mut() else { return };
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         match self.video_rect.take() {
-            Some(rect) if !minimized && !blocked => {
+            Some(rect) if !minimized => {
+                let ppp = ctx.pixels_per_point();
                 win.set_visible(true);
-                win.set_rect(rect, ctx.pixels_per_point());
+                win.set_rect(rect, ppp);
+                if crate::video_out::ui_above_video() {
+                    return;
+                }
+                // Popups, menus, tooltips, dialogs and painted overlays show through holes.
+                let holes = crate::video_out::overlay::collect(ctx, rect);
+                win.set_holes(&holes, ppp);
+                if !holes.is_empty() {
+                    // Areas count as visible for one frame after closing; refresh to drop the hole.
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                }
             }
             _ => win.set_visible(false),
         }
@@ -1282,17 +1292,26 @@ impl AirMediaApp {
             )
         };
 
-        if !audio_only && !self.show_playlist {
-            // P1 interim: the native video window always sits above egui, so while the controls
-            // are shown keep it clear of the top bar (back/menu/window buttons) and the bottom
-            // controls; once they fade out the video fills the whole canvas. P2 replaces this
-            // with an overlay controls window.
+        if !audio_only {
+            // The video fills the canvas behind the controls. Where the native video window can't be
+            // layered below egui it covers the controls instead, so while they are shown keep it
+            // clear of the top bar (back/menu/window buttons) and the bottom controls; once they
+            // fade out the video fills the whole canvas. Popups, tooltips and other overlays
+            // reaching into the video are cut out of it (see `video_out::overlay`).
             let mut r = canvas.rect;
-            if opacity > 0.001 {
+            if opacity > 0.001 && !crate::video_out::ui_above_video() {
                 r.min.y = r.min.y.max(top_rect.max.y);
                 r.max.y = (r.max.y - bottom_controls_h).max(r.min.y);
             }
             self.video_rect = Some(r);
+
+            // mpv draws the subtitles; keep them above the controls the video now runs behind.
+            let covered = if controls_up && crate::video_out::ui_above_video() {
+                bottom_controls_h / r.height().max(1.0)
+            } else {
+                0.0
+            };
+            self.player.set_subtitle_position(((1.0 - covered) * 100.0).round().clamp(50.0, 100.0) as i64);
         }
 
         let touch = ctx.input(|i| i.has_touch_screen());
@@ -1302,7 +1321,7 @@ impl AirMediaApp {
                 // The first click of the pair toggled playback; put it back.
                 self.player.toggle_play();
             }
-        } else if canvas.clicked() {
+        } else if canvas.clicked() && !window_chrome::is_resize_press(ctx) {
             if touch {
                 // A tap shows or hides the controls; pausing is what the button is for.
                 if self.controls_up_at_press {
@@ -1436,6 +1455,14 @@ impl AirMediaApp {
 }
 
 impl eframe::App for AirMediaApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if crate::video_out::ui_above_video() {
+            [0.0; 4]
+        } else {
+            Theme::BG.to_normalized_gamma_f32()
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
 
@@ -1553,8 +1580,16 @@ impl eframe::App for AirMediaApp {
 
         window_chrome::handle_edge_resize(&ctx, self.is_fullscreen);
 
+        self.player.set_aspect_mode(self.canvas.aspect_mode);
+
+        // Leave the window see-through where the video sits below egui.
+        let video_behind = crate::video_out::ui_above_video()
+            && self.view == View::Player
+            && self.now_labels().is_some()
+            && self.player.media_info.as_ref().is_none_or(|m| m.primary_video_stream().is_some());
+        let background = if video_behind { egui::Color32::TRANSPARENT } else { Theme::BG };
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(Theme::BG))
+            .frame(egui::Frame::NONE.fill(background))
             .show(ui, |ui| {
                 let full_window_rect = ui.available_rect_before_wrap();
                 let top_inset = if window_chrome::CUSTOM_CHROME && !self.is_fullscreen {
@@ -1685,10 +1720,8 @@ impl eframe::App for AirMediaApp {
             }
         }
 
-        // egui can't draw over the embedded video window, so wait until no video is on screen.
-        let video_covering = self.view == View::Player
-            && self.player.media_info.as_ref().is_some_and(|m| m.primary_video_stream().is_some());
-        if !video_covering {
+        // The banner is an egui area, so it is cut out of the video window and stays visible.
+        {
             let top = if window_chrome::CUSTOM_CHROME && !self.is_fullscreen { NAV_HEIGHT } else { 0.0 };
             let restart = self.updater.as_mut().is_some_and(|u| {
                 matches!(
@@ -1776,11 +1809,13 @@ fn draw_toast_hud(ui: &mut Ui, center: Pos2, text: &str, alpha: f32) {
     painter.multiply_opacity(alpha);
     let galley = painter.layout_no_wrap(text.to_owned(), Theme::font_semibold(13.5), Theme::TEXT);
     let rect = Rect::from_center_size(center, galley.size() + Vec2::new(32.0, 16.0));
+    crate::video_out::overlay::mark(ui.ctx(), rect);
     painter.rect_filled(rect, Theme::radius_full(), Theme::black(190));
     painter.galley(rect.center() - galley.size() / 2.0, galley, Theme::TEXT);
 }
 
 fn draw_drag_overlay(ui: &mut Ui, rect: Rect) {
+    crate::video_out::overlay::mark(ui.ctx(), rect);
     let painter = ui.painter();
     painter.rect_filled(rect, egui::CornerRadius::ZERO, Theme::black(200));
     painter.rect_stroke(

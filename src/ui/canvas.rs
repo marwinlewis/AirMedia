@@ -60,6 +60,22 @@ pub struct VideoCanvas {
     pub aspect_mode: AspectRatioMode,
 }
 
+impl AspectRatioMode {
+    /// mpv properties for this mode: (`video-aspect-override`, `keepaspect`, `panscan`, `video-unscaled`).
+    pub fn mpv_values(&self) -> (&'static str, bool, f64, &'static str) {
+        match self {
+            Self::Fit => ("no", true, 0.0, "no"),
+            Self::Fill => ("no", true, 1.0, "no"),
+            Self::Stretch => ("no", false, 0.0, "no"),
+            Self::Force16_9 => ("16:9", true, 0.0, "no"),
+            Self::Force4_3 => ("4:3", true, 0.0, "no"),
+            Self::Force21_9 => ("21:9", true, 0.0, "no"),
+            Self::Force1_1 => ("1:1", true, 0.0, "no"),
+            Self::Original => ("no", true, 0.0, "yes"),
+        }
+    }
+}
+
 /// What the audio stage shows for the current track.
 pub struct AudioStage<'a> {
     pub path: &'a Path,
@@ -88,9 +104,12 @@ impl VideoCanvas {
     ) -> Response {
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
+        // The picture itself is drawn by mpv into the embedded child window. With egui composited
+        // above it, this area stays unpainted so the video shows through.
+        if !crate::video_out::ui_above_video() {
+            painter.rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
+        }
 
-        // The picture itself is drawn by mpv into the embedded child window over this rect.
         if let Some(sub) = subtitle_text {
             draw_subtitle_overlay(&painter, rect, sub, subtitle_size, subtitle_lift);
         }
@@ -138,54 +157,6 @@ fn truncated(painter: &egui::Painter, text: &str, font: FontId, color: Color32, 
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
     painter.layout_job(job)
-}
-
-#[allow(dead_code)] // P2: aspect modes move to mpv (video-aspect-override / panscan)
-fn compute_target_rect(
-    canvas: Rect,
-    video_w: f32,
-    video_h: f32,
-    mode: AspectRatioMode,
-) -> Rect {
-    if video_w <= 0.0 || video_h <= 0.0 {
-        return canvas;
-    }
-
-    let target_aspect = match mode {
-        AspectRatioMode::Fit | AspectRatioMode::Fill => video_w / video_h,
-        AspectRatioMode::Stretch => return canvas,
-        AspectRatioMode::Force16_9 => 16.0 / 9.0,
-        AspectRatioMode::Force4_3 => 4.0 / 3.0,
-        AspectRatioMode::Force21_9 => 21.0 / 9.0,
-        AspectRatioMode::Force1_1 => 1.0,
-        AspectRatioMode::Original => {
-            let center = canvas.center();
-            return Rect::from_center_size(center, Vec2::new(video_w, video_h));
-        }
-    };
-
-    let canvas_aspect = canvas.width() / canvas.height();
-
-    match mode {
-        AspectRatioMode::Fill => {
-            if canvas_aspect > target_aspect {
-                let h = canvas.width() / target_aspect;
-                Rect::from_center_size(canvas.center(), Vec2::new(canvas.width(), h))
-            } else {
-                let w = canvas.height() * target_aspect;
-                Rect::from_center_size(canvas.center(), Vec2::new(w, canvas.height()))
-            }
-        }
-        _ => {
-            if canvas_aspect > target_aspect {
-                let w = canvas.height() * target_aspect;
-                Rect::from_center_size(canvas.center(), Vec2::new(w, canvas.height()))
-            } else {
-                let h = canvas.width() / target_aspect;
-                Rect::from_center_size(canvas.center(), Vec2::new(canvas.width(), h))
-            }
-        }
-    }
 }
 
 fn draw_visualizer(painter: &egui::Painter, rect: Rect, levels: &[f32; 16], bottom_inset: f32) {
