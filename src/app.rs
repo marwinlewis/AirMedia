@@ -77,6 +77,8 @@ pub struct AirMediaApp {
     pub incognito: bool,
     pub stream_url_input: String,
     pub is_fullscreen: bool,
+    /// The window was maximized before fullscreen and is maximized again on exit.
+    restore_maximized: bool,
     pub last_mouse_activity: Instant,
     pub last_pointer_pos: Option<Pos2>,
     /// Message, when it was shown, and how long it stays.
@@ -168,6 +170,7 @@ impl AirMediaApp {
             incognito,
             stream_url_input: String::new(),
             is_fullscreen: false,
+            restore_maximized: false,
             last_mouse_activity: Instant::now(),
             last_pointer_pos: None,
             toast: None,
@@ -756,8 +759,7 @@ impl AirMediaApp {
         // Esc steps back one level at a time. Open dialogs handle it themselves.
         if input.key_pressed(Key::Escape) && !self.any_dialog_open() && !Popup::is_any_open(ctx) {
             if self.is_fullscreen {
-                self.is_fullscreen = false;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                self.toggle_fullscreen(ctx);
             } else if self.show_playlist {
                 self.show_playlist = false;
             } else if self.view == View::Player {
@@ -1447,7 +1449,18 @@ impl AirMediaApp {
 
     fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         self.is_fullscreen = !self.is_fullscreen;
+        if self.is_fullscreen {
+            // A window still flagged as maximized stays below the Windows taskbar when it goes
+            // fullscreen, so drop the flag first.
+            self.restore_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            if self.restore_maximized {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
+            }
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.is_fullscreen));
+        if !self.is_fullscreen && std::mem::take(&mut self.restore_maximized) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
         if self.is_fullscreen {
             self.set_toast("Press Esc to exit fullscreen");
         }
