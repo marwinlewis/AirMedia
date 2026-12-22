@@ -226,13 +226,32 @@ impl Drop for ClipExportJob {
     }
 }
 
+/// Builds Explorer's `/select` argument. Only the path may be quoted, and it must be absolute
+/// with backslashes; otherwise Explorer silently opens the Documents folder instead.
+#[cfg(windows)]
+fn explorer_select_arg(path: &Path) -> std::ffi::OsString {
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let wide: Vec<u16> = full
+        .as_os_str()
+        .encode_wide()
+        .map(|c| if c == u16::from(b'/') { u16::from(b'\\') } else { c })
+        .collect();
+    let mut arg = std::ffi::OsString::from("/select,\"");
+    arg.push(std::ffi::OsString::from_wide(&wide));
+    arg.push("\"");
+    arg
+}
+
 /// Reveals `path` in the native desktop file manager (Explorer on Windows, Finder on macOS).
 pub fn show_in_folder(path: &Path) {
     #[cfg(windows)]
     {
-        let mut cmd = std::process::Command::new("explorer");
-        cmd.arg(format!("/select,{}", path.display()));
-        let _ = cmd.spawn();
+        use std::os::windows::process::CommandExt;
+        // `arg` would quote the whole `/select,...` token when the path has spaces.
+        let _ = std::process::Command::new("explorer")
+            .raw_arg(explorer_select_arg(path))
+            .spawn();
     }
     #[cfg(target_os = "macos")]
     {
@@ -243,5 +262,23 @@ pub fn show_in_folder(path: &Path) {
         if let Some(parent) = path.parent() {
             let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explorer_select_arg_quotes_only_the_path() {
+        let arg = explorer_select_arg(Path::new("C:\\My Videos/a, b.mp4"));
+        assert_eq!(arg, "/select,\"C:\\My Videos\\a, b.mp4\"");
+    }
+
+    #[test]
+    fn explorer_select_arg_makes_relative_paths_absolute() {
+        let arg = explorer_select_arg(Path::new("clip.mp4"));
+        let expected = std::env::current_dir().unwrap().join("clip.mp4");
+        assert_eq!(arg, format!("/select,\"{}\"", expected.display()).as_str());
     }
 }
