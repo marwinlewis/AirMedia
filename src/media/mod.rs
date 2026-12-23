@@ -1,6 +1,7 @@
 pub mod clip_export;
 pub mod dependency;
 pub mod hwaccel;
+pub mod lang;
 pub mod mpv;
 pub mod probe;
 pub mod subtitle;
@@ -274,6 +275,10 @@ pub struct MediaPlayer {
     pub active_subtitle_track: Option<usize>,
     pub subtitle_delay_ms: i64,
     pub active_audio_track: usize,
+    /// Language code of the audio track to start with when a file has several (preference).
+    pub preferred_audio: Option<String>,
+    /// Language the user last switched to; the next files (e.g. episodes) follow it.
+    chosen_audio: Option<String>,
     pub duration_secs: f64,
     pub playback_speed: f32,
     pub hw_accel: HwAccelMode,
@@ -321,6 +326,8 @@ impl MediaPlayer {
             active_subtitle_track: None,
             subtitle_delay_ms: 0,
             active_audio_track: 0,
+            preferred_audio: None,
+            chosen_audio: None,
             duration_secs: 0.0,
             playback_speed: 1.0,
             hw_accel: HwAccelMode::Auto,
@@ -519,6 +526,8 @@ impl MediaPlayer {
         };
         let mpv = self.mpv.as_ref().expect("ensure_mpv succeeded");
         let _ = mpv.set("pause", false);
+        let wanted = [&self.chosen_audio, &self.preferred_audio];
+        let _ = mpv.set("alang", lang::alang_value(wanted.into_iter().flatten().map(String::as_str)));
         let _ = mpv.set("aid", "auto".to_string());
         let _ = mpv.set("sid", "auto".to_string());
         mpv.command(&["loadfile", &target, "replace"]).map_err(|e| e.to_string())?;
@@ -814,8 +823,35 @@ impl MediaPlayer {
         result.inspect_err(|e| self.last_error = Some(e.clone()))
     }
 
+    /// Sets the language files start in from now on; replaces an earlier manual choice.
+    pub fn set_preferred_audio(&mut self, code: Option<String>) {
+        self.preferred_audio = code;
+        self.chosen_audio = None;
+    }
+
+    /// Labels of the audio tracks, in the order [`Self::select_audio_track`] counts them.
+    pub fn audio_track_labels(&self) -> Vec<String> {
+        let streams = self.media_info.as_ref().map(|i| i.audio_streams()).unwrap_or_default();
+        streams.iter().enumerate().map(|(i, s)| lang::audio_label(s, i)).collect()
+    }
+
+    /// Switches to the next audio track and returns its label; `None` when there is no other.
+    pub fn cycle_audio_track(&mut self) -> Option<String> {
+        let labels = self.audio_track_labels();
+        if labels.len() < 2 {
+            return None;
+        }
+        let next = (self.active_audio_track + 1) % labels.len();
+        self.select_audio_track(next);
+        labels.into_iter().nth(next)
+    }
+
     pub fn select_audio_track(&mut self, track_idx: usize) {
         self.active_audio_track = track_idx;
+        let streams = self.media_info.as_ref().map(|i| i.audio_streams()).unwrap_or_default();
+        if let Some(code) = streams.get(track_idx).and_then(|s| lang::stream_language(s)) {
+            self.chosen_audio = Some(code.to_string());
+        }
         // Audio ids come from the track list; before it arrives mpv numbers them from 1.
         let id = self.audio_ids.get(track_idx).copied().unwrap_or(track_idx as i64 + 1);
         if let Some(m) = &self.mpv {

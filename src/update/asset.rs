@@ -14,7 +14,7 @@ pub enum InstallKind {
     WinInstaller,
     /// Unzipped portable folder.
     WinPortable,
-    /// Running from inside `AirMedia.app`.
+    /// Running from inside `AirMedia Player.app`.
     MacApp,
     /// A tar.gz install on Linux.
     LinuxBin,

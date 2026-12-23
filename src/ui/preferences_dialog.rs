@@ -1,5 +1,6 @@
 use super::controls::section_label;
 use super::dialog::{setting_row, show_dialog};
+use crate::media::lang::{language_name, LANGUAGES};
 use crate::media::HwAccelMode;
 use crate::media::{default_pictures_dir, MediaPlayer, ScreenshotFormat};
 use eframe::egui::{self, Ui};
@@ -20,6 +21,10 @@ pub struct PreferencesState {
     pub last_clip_mode: crate::clip::ClipExportMode,
     /// Look for a newer GitHub release at startup (at most once a day).
     pub check_updates_on_startup: bool,
+    /// Look up movies and shows on the web by their file name.
+    pub online_info: bool,
+    /// ISO 639-1 code of the audio track to prefer; `None` leaves it to the file.
+    pub audio_language: Option<String>,
 }
 
 impl Default for PreferencesState {
@@ -35,6 +40,8 @@ impl Default for PreferencesState {
             last_clip_folder: None,
             last_clip_mode: crate::clip::ClipExportMode::Fast,
             check_updates_on_startup: true,
+            online_info: true,
+            audio_language: None,
         }
     }
 }
@@ -111,6 +118,29 @@ impl PreferencesDialog {
                     prefs.default_volume = pct as f32 / 100.0;
                     changed = true;
                 }
+            });
+
+            setting_row(ui, "Audio language", |ui| {
+                let current = prefs.audio_language.as_deref().and_then(language_name).unwrap_or("Automatic");
+                egui::ComboBox::from_id_salt("pref_audio_lang").selected_text(current).width(170.0).show_ui(ui, |ui| {
+                    let options = LANGUAGES.iter().map(|(codes, name)| (codes.first().map(|c| c.to_string()), *name));
+                    for (code, name) in std::iter::once((None, "Automatic")).chain(options) {
+                        if ui.selectable_label(prefs.audio_language == code, name).clicked() {
+                            player.set_preferred_audio(code.clone());
+                            prefs.audio_language = code;
+                            changed = true;
+                        }
+                    }
+                });
+            });
+
+            ui.add_space(10.0);
+            section_label(ui, "Library");
+            setting_row(ui, "Get movie and show info online", |ui| {
+                changed |= ui
+                    .checkbox(&mut prefs.online_info, "")
+                    .on_hover_text("Sends the title, year and episode number read from the file name to Cinemeta, an IMDb-based catalogue. Never used in incognito windows.")
+                    .changed();
             });
 
             ui.add_space(10.0);

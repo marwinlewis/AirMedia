@@ -59,7 +59,7 @@ impl CodecDialog {
                                 let mode_msg = if state.status.is_preinstalled() {
                                     "Using preinstalled system FFmpeg codecs (Zero download required)."
                                 } else {
-                                    "Using codecs installed for AirMedia."
+                                    "Using codecs installed for AirMedia Player."
                                 };
                                 ui.label(RichText::new(mode_msg).font(Theme::font(12.0)).color(Theme::TEXT_MUTED));
                             });
@@ -81,7 +81,7 @@ impl CodecDialog {
                                 );
                                 ui.label(
                                     RichText::new(
-                                        "AirMedia relies on FFmpeg and FFprobe for hardware-accelerated decoding. "
+                                        "AirMedia Player relies on FFmpeg and FFprobe for hardware-accelerated decoding. "
                                     )
                                     .font(Theme::font(12.0))
                                     .color(Theme::TEXT_MUTED),

@@ -6,7 +6,7 @@ $ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $ProjectRoot
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  AirMedia Android Production Release Build" -ForegroundColor Cyan
+Write-Host "  AirMedia Player Android Production Release Build" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 # 1. Extract Version from Cargo.toml
@@ -16,7 +16,7 @@ if ($CargoToml -match 'version\s*=\s*"([^"]+)"') {
 } else {
     $Version = "0.1.0"
 }
-Write-Host "==> Building AirMedia v$Version for Android..." -ForegroundColor Cyan
+Write-Host "==> Building AirMedia Player v$Version for Android..." -ForegroundColor Cyan
 
 # 2. Synchronize High-Resolution Assets
 Write-Host "[1/5] Synchronizing multi-resolution icons..." -ForegroundColor Yellow

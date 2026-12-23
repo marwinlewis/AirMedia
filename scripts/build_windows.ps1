@@ -42,7 +42,7 @@ Set-Location $ProjectRoot
 
 # Extract single source of truth metadata from Cargo.toml
 $CargoToml = Get-Content (Join-Path $ProjectRoot "Cargo.toml") -Raw
-$AppName = "AirMedia"
+$AppName = "AirMedia Player"
 $AppPublisher = "AirMedia Open Source Project"
 $AppURL = "https://github.com/marwinlewis/airmedia"
 
@@ -67,7 +67,7 @@ if ($CargoToml -match '(?m)^repository\s*=\s*"([^"]+)"') {
 }
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "     AirMedia - Production Release Build (Windows x64)     " -ForegroundColor Cyan
+Write-Host "     AirMedia Player - Production Release Build (Windows x64)     " -ForegroundColor Cyan
 Write-Host "     Version:   v$Version                                  " -ForegroundColor Cyan
 Write-Host "     Publisher: $AppPublisher                              " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
@@ -267,7 +267,7 @@ $ExeSize = (Get-Item (Join-Path $DistDir "airmedia.exe")).Length / 1MB
 $TotalDistSize = (Get-ChildItem -Path $DistDir -Recurse | Measure-Object -Property Length -Sum).Sum / 1MB
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  AirMedia Windows x64 Build Succeeded!" -ForegroundColor Green
+Write-Host "  AirMedia Player Windows x64 Build Succeeded!" -ForegroundColor Green
 Write-Host "  Executable Size:       $($ExeSize.ToString('F2')) MB" -ForegroundColor Gray
 Write-Host "  Distribution Dir Size: $($TotalDistSize.ToString('F2')) MB" -ForegroundColor Green
 Write-Host "  Output Directory:      $DistDir" -ForegroundColor Cyan

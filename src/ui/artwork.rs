@@ -87,12 +87,19 @@ struct Loaded {
     path: PathBuf,
     meta: Option<ArtMeta>,
     image: Option<ColorImage>,
+    /// The downloaded picture this was loaded with, if any.
+    online: Option<PathBuf>,
+}
+
+struct Request {
+    path: PathBuf,
+    online: Option<PathBuf>,
 }
 
 #[derive(Default)]
 struct Queue {
     /// A stack: what was requested last is what is on screen now.
-    pending: Mutex<Vec<PathBuf>>,
+    pending: Mutex<Vec<Request>>,
     wake: Condvar,
     shutdown: AtomicBool,
 }
@@ -113,6 +120,8 @@ pub struct ArtworkCache {
     meta: HashMap<PathBuf, ArtMeta>,
     /// Paths requested from the workers or known to have no picture.
     requested: HashSet<PathBuf>,
+    /// Pictures downloaded for a matched movie or episode.
+    online: HashMap<PathBuf, PathBuf>,
     palette: Vec<TextureHandle>,
     scrim: Option<TextureHandle>,
     /// Private window: thumbnails go to a throwaway folder that is deleted on exit, so the
@@ -134,6 +143,7 @@ impl Default for ArtworkCache {
             slots: HashMap::new(),
             meta: HashMap::new(),
             requested: HashSet::new(),
+            online: HashMap::new(),
             palette: Vec::new(),
             scrim: None,
             incognito: false,
@@ -178,7 +188,9 @@ impl ArtworkCache {
             if let Some(meta) = loaded.meta {
                 self.meta.insert(loaded.path.clone(), meta);
             }
-            if let Some(image) = loaded.image {
+            // A slow frame grab may finish after the downloaded picture that replaced it.
+            let outdated = loaded.online.as_ref() != self.online.get(&loaded.path);
+            if let Some(image) = loaded.image.filter(|_| !outdated) {
                 let name = format!("art:{}", loaded.path.display());
                 let options = TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..TextureOptions::LINEAR };
                 let texture = ctx.load_texture(name, image, options);
@@ -231,8 +243,24 @@ impl ArtworkCache {
             return; // never touch the network just to decorate a card
         }
         self.requested.insert(path.to_path_buf());
-        self.queue.pending.lock().push(path.to_path_buf());
+        let online = self.online.get(path).cloned();
+        self.queue.pending.lock().push(Request { path: path.to_path_buf(), online });
         self.queue.wake.notify_one();
+    }
+
+    /// Uses the downloaded picture `image` for `path`, or goes back to the file's own with `None`.
+    /// The current picture stays up until the new one is ready.
+    pub fn set_online_image(&mut self, path: &Path, image: Option<PathBuf>) {
+        if self.online.get(path) == image.as_ref() {
+            return;
+        }
+        match image {
+            Some(i) => self.online.insert(path.to_path_buf(), i),
+            None => self.online.remove(path),
+        };
+        if self.requested.remove(path) {
+            self.request(path);
+        }
     }
 
     /// The picture for `path` if it is ready; asks for it otherwise.
@@ -333,7 +361,7 @@ fn scrim_image() -> ColorImage {
 
 fn worker(queue: Arc<Queue>, tx: Sender<Loaded>, ctx: egui::Context, dir: PathBuf) {
     loop {
-        let path = {
+        let request = {
             let mut pending = queue.pending.lock();
             loop {
                 if queue.shutdown.load(Ordering::SeqCst) {
@@ -345,7 +373,7 @@ fn worker(queue: Arc<Queue>, tx: Sender<Loaded>, ctx: egui::Context, dir: PathBu
                 queue.wake.wait(&mut pending);
             }
         };
-        let loaded = load(&path, &dir);
+        let loaded = load(request, &dir);
         if tx.send(loaded).is_err() {
             return;
         }
@@ -363,8 +391,10 @@ fn cache_key(path: &Path) -> Option<String> {
     Some(format!("{:016x}", h.finish()))
 }
 
-fn load(path: &Path, dir: &Path) -> Loaded {
-    let mut out = Loaded { path: path.to_path_buf(), meta: None, image: None };
+fn load(request: Request, dir: &Path) -> Loaded {
+    let Request { path, online } = request;
+    let mut out = Loaded { path: path.clone(), meta: None, image: None, online };
+    let path = path.as_path();
     let Some(key) = cache_key(path) else { return out };
     let meta_path = dir.join(format!("{key}.json"));
     let thumb_path = dir.join(format!("{key}.jpg"));
@@ -381,6 +411,8 @@ fn load(path: &Path, dir: &Path) -> Loaded {
     // A picture next to the file wins over anything extracted from it.
     let local = sidecar_image(path, meta.audio_only);
     if let Some(img) = local.as_deref().and_then(load_image) {
+        out.image = Some(img);
+    } else if let Some(img) = out.online.as_deref().and_then(load_image) {
         out.image = Some(img);
     } else if let Some(img) = load_image(&thumb_path) {
         out.image = Some(img);
@@ -463,7 +495,7 @@ fn extract_thumbnail(path: &Path, out: &Path, meta: &ArtMeta) -> Result<bool, St
 }
 
 /// Keeps the thumbnail folder from growing forever by dropping the oldest files.
-fn trim_cache(dir: &Path) {
+pub(crate) fn trim_cache(dir: &Path) {
     let Ok(read) = std::fs::read_dir(dir) else { return };
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = read
         .flatten()

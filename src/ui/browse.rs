@@ -7,6 +7,7 @@ use super::icons::{lerp_color, pill_button, primary_circle_button, Icon, PillSty
 use super::logo::{LogoCache, LogoVariant};
 use super::theme::Theme;
 use super::window_chrome;
+use crate::online::OnlineInfo;
 use crate::library::{FeaturedReason, Library, LibraryEntry, MediaKind, format_duration_short};
 use crate::persistence::SessionState;
 use eframe::egui::{
@@ -72,6 +73,7 @@ pub enum BrowseAction {
 pub struct BrowseCx<'a> {
     pub library: &'a Library,
     pub art: &'a mut ArtworkCache,
+    pub online: &'a mut OnlineInfo,
     pub session: &'a SessionState,
     pub now_playing: Option<&'a Path>,
     pub is_playing: bool,
@@ -110,7 +112,7 @@ pub fn show(ui: &mut Ui, rect: Rect, nav_rect: Rect, state: &mut BrowseState, cx
         .show(&mut page, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             if searching {
-                let hits = cx.library.search(&state.search_query);
+                let hits = cx.library.search_with(&state.search_query, |p| cx.online.info(p).map(|i| i.search_text()));
                 let heading = match hits.len() {
                     0 => format!("No results for \u{201c}{}\u{201d}", state.search_query.trim()),
                     1 => "1 result".to_string(),
@@ -141,6 +143,18 @@ fn page_padding(width: f32) -> f32 {
     (width * 0.04).clamp(16.0, 56.0)
 }
 
+/// The matched movie or show name, else the title read from the file name.
+fn shown_title(entry: &LibraryEntry, cx: &BrowseCx<'_>) -> String {
+    cx.online.info(&entry.path).map_or_else(|| entry.title.clone(), |i| i.name.clone())
+}
+
+fn request_online(entry: &LibraryEntry, cx: &mut BrowseCx<'_>) {
+    if entry.kind == MediaKind::Video {
+        let duration = cx.art.meta(&entry.path).map(|m| m.duration_secs);
+        cx.online.request(&entry.path, duration);
+    }
+}
+
 fn single_line(painter: &egui::Painter, text: &str, font: FontId, color: Color32, max_w: f32) -> Arc<egui::Galley> {
     let mut job = LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = TextWrapping::truncate_at_width(max_w);
@@ -166,7 +180,7 @@ fn navigation(ui: &mut Ui, rect: Rect, state: &mut BrowseState, cx: &mut BrowseC
     window_chrome::handle_titlebar_drag(ui, nav, Id::unique("browse_nav_block"), cx.is_fullscreen);
 
     let narrow = nav.width() < 600.0;
-    let compact = nav.width() < 760.0;
+    let compact = nav.width() < 880.0;
     let pad = if narrow { 12.0 } else { page_padding(nav.width()) };
     let cy = nav.center().y;
 
@@ -178,7 +192,7 @@ fn navigation(ui: &mut Ui, rect: Rect, state: &mut BrowseState, cx: &mut BrowseC
     egui::Image::new(tex).paint_at(ui, logo_rect);
     let mut x = logo_rect.max.x + if narrow { 6.0 } else { 10.0 };
     if !compact {
-        let wordmark = painter.layout_no_wrap("AirMedia".to_owned(), Theme::font_bold(21.0), Theme::TEXT);
+        let wordmark = painter.layout_no_wrap(crate::app_info::APP_NAME.to_owned(), Theme::font_bold(21.0), Theme::TEXT);
         painter.galley(Pos2::new(x, cy - wordmark.size().y / 2.0), wordmark.clone(), Theme::TEXT);
         x += wordmark.size().x;
     }
@@ -348,6 +362,9 @@ fn hero(ui: &mut Ui, width: f32, view_h: f32, cx: &mut BrowseCx<'_>) {
     let entry = &library.entries[idx];
     let path = entry.path.as_path();
 
+    request_online(entry, cx);
+    let online = cx.online.info(path).cloned();
+
     let height = (view_h * 0.66).clamp(320.0, 620.0).min(width * 0.75 + 120.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
     let painter = ui.painter_at(rect);
@@ -377,7 +394,7 @@ fn hero(ui: &mut Ui, width: f32, view_h: f32, cx: &mut BrowseCx<'_>) {
         .as_ref()
         .filter(|m| m.audio_only)
         .and_then(|m| m.title.clone())
-        .unwrap_or_else(|| entry.title.clone());
+        .unwrap_or_else(|| shown_title(entry, cx));
 
     let title_size = (width * 0.042).clamp(28.0, 52.0);
     let mut job = LayoutJob::simple(title, Theme::font_bold(title_size), Theme::TEXT, content_w);
@@ -396,6 +413,14 @@ fn hero(ui: &mut Ui, width: f32, view_h: f32, cx: &mut BrowseCx<'_>) {
     let mut details: Vec<String> = Vec::new();
     if let Some(artist) = meta.as_ref().filter(|m| m.audio_only).and_then(|m| m.artist.clone()) {
         details.push(artist);
+    }
+    if let Some(i) = &online {
+        match &i.episode {
+            Some(e) if e.name.is_empty() => details.push(e.label()),
+            Some(e) => details.push(format!("{} {}", e.label(), e.name)),
+            None => details.push(i.year.clone()),
+        }
+        details.extend(i.rating.as_ref().map(|r| format!("IMDb {r}")));
     }
     if let Some(m) = &meta {
         let s = m.summary();
@@ -428,6 +453,15 @@ fn hero(ui: &mut Ui, width: f32, view_h: f32, cx: &mut BrowseCx<'_>) {
             Theme::font(13.0),
             Theme::TEXT_MUTED,
         );
+    }
+    // The plot, when there is room for it.
+    let plot = online.as_ref().map(|i| i.plot()).filter(|p| !p.is_empty() && height >= 400.0);
+    if let Some(plot) = plot {
+        let mut job = LayoutJob::simple(plot.to_owned(), Theme::font(14.5), Theme::TEXT_MUTED, content_w);
+        job.wrap = TextWrapping { max_rows: 2, max_width: content_w, overflow_character: Some('\u{2026}'), break_anywhere: false };
+        let galley = painter.layout_job(job);
+        y -= galley.size().y + 12.0;
+        painter.galley(Pos2::new(rect.min.x + pad, y), galley, Theme::TEXT_MUTED);
     }
     y -= 34.0;
     let detail_galley = single_line(&painter, &detail_line, Theme::font(14.5), Theme::TEXT_MUTED, content_w);
@@ -487,7 +521,7 @@ fn welcome(ui: &mut Ui, view_h: f32, cx: &mut BrowseCx<'_>) {
     let body_text = if cx.incognito {
         "You're incognito. Nothing you play in this window is added to your history, resume positions or playlist, and it's all forgotten when you close it."
     } else {
-        "Drop files anywhere in this window, or open a file, a whole folder or a network stream. AirMedia builds your library as you go."
+        "Drop files anywhere in this window, or open a file, a whole folder or a network stream. AirMedia Player builds your library as you go."
     };
     let body = painter.layout(
         body_text.to_owned(),
@@ -705,10 +739,20 @@ fn card_subtitle(entry: &LibraryEntry, cx: &BrowseCx<'_>, progress: Option<(f32,
     if is_current {
         return if cx.is_playing { "Now playing".into() } else { "Paused".into() };
     }
+    let online = cx.online.info(&entry.path);
+    let episode = online.and_then(|i| i.episode.as_ref());
     if let Some((_, left)) = progress {
-        return format!("{} left", format_duration_short(left));
+        let left = format!("{} left", format_duration_short(left));
+        return episode.map_or(left.clone(), |e| format!("{} \u{00b7} {left}", e.label()));
     }
     let mut parts = Vec::new();
+    if let Some(e) = episode {
+        parts.push(e.label());
+        parts.extend(Some(e.name.clone()).filter(|n| !n.is_empty()));
+    } else if let Some(i) = online {
+        parts.extend(Some(i.year.clone()).filter(|y| !y.is_empty()));
+        parts.extend(i.rating.as_ref().map(|r| format!("IMDb {r}")));
+    }
     if let Some(meta) = cx.art.meta(&entry.path) {
         if meta.audio_only {
             if let Some(artist) = &meta.artist {
@@ -744,6 +788,8 @@ fn media_card(ui: &mut Ui, rect: Rect, art_h: f32, item: usize, id: Id, cx: &mut
     let art_rect = art_base.expand2(Vec2::new(rect.width(), art_h) * 0.022 * t);
 
     if ui.is_rect_visible(rect.expand(8.0)) {
+        request_online(entry, cx);
+        let shown = shown_title(entry, cx);
         let radius = Theme::radius_md();
         let is_current = cx.now_playing == Some(path);
         let duration = cx.art.meta(path).map(|m| m.duration_secs);
@@ -802,7 +848,7 @@ fn media_card(ui: &mut Ui, rect: Rect, art_h: f32, item: usize, id: Id, cx: &mut
         // Caption
         let max_w = rect.width() - 2.0;
         let title_color = if hot { Theme::TEXT } else { Color32::from_rgb(232, 232, 238) };
-        let title = single_line(&painter, &entry.title, Theme::font_semibold(14.0), title_color, max_w);
+        let title = single_line(&painter, &shown, Theme::font_semibold(14.0), title_color, max_w);
         let truncated = title.elided;
         painter.galley(Pos2::new(rect.min.x + 1.0, art_base.max.y + 7.0), title, title_color);
         let sub_text = card_subtitle(entry, cx, progress, is_current);
@@ -811,8 +857,7 @@ fn media_card(ui: &mut Ui, rect: Rect, art_h: f32, item: usize, id: Id, cx: &mut
         painter.galley(Pos2::new(rect.min.x + 1.0, art_base.max.y + 26.0), sub, sub_color);
 
         if truncated {
-            let tip_text = entry.title.clone();
-            resp.clone().on_hover_text_at_pointer(tip_text);
+            resp.clone().on_hover_text_at_pointer(shown);
         }
     }
 
@@ -854,6 +899,7 @@ pub fn details_modal(ctx: &egui::Context, entry: &LibraryEntry, cx: &mut BrowseC
     let width = (screen.width() - 32.0).clamp(280.0, 640.0);
     let path = entry.path.as_path();
     let mut close = false;
+    request_online(entry, cx);
 
     let frame = egui::Frame::NONE
         .fill(Theme::SURFACE)
@@ -866,7 +912,8 @@ pub fn details_modal(ctx: &egui::Context, entry: &LibraryEntry, cx: &mut BrowseC
             ui.set_width(width);
             ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-            let art_h = width * 9.0 / 16.0;
+            // Leaves room for the text below on short windows.
+            let art_h = (width * 9.0 / 16.0).min(screen.height() * 0.5).max(150.0);
             let (art_rect, _) = ui.allocate_exact_size(Vec2::new(width, art_h), Sense::hover());
             let radius = CornerRadius { nw: 12, ne: 12, sw: 0, se: 0 };
             let painter = ui.painter_at(art_rect);
@@ -888,7 +935,7 @@ pub fn details_modal(ctx: &egui::Context, entry: &LibraryEntry, cx: &mut BrowseC
                 .as_ref()
                 .filter(|m| m.audio_only)
                 .and_then(|m| m.title.clone())
-                .unwrap_or_else(|| entry.title.clone());
+                .unwrap_or_else(|| shown_title(entry, cx));
             let inner = width - 56.0;
             let mut job = LayoutJob::simple(title, Theme::font_bold(30.0), Theme::TEXT, inner);
             job.wrap = TextWrapping { max_rows: 2, max_width: inner, overflow_character: Some('\u{2026}'), break_anywhere: false };
@@ -933,9 +980,12 @@ pub fn details_modal(ctx: &egui::Context, entry: &LibraryEntry, cx: &mut BrowseC
 
             // Facts
             ui.add_space(6.0);
+            let facts_h = (screen.height() - art_h - 56.0).max(110.0);
+            egui::ScrollArea::vertical().max_height(facts_h).min_scrolled_height(facts_h).show(ui, |ui| {
             egui::Frame::NONE
                 .inner_margin(egui::Margin { left: 28, right: 28, top: 8, bottom: 24 })
                 .show(ui, |ui| {
+                    ui.set_width(inner);
                     ui.spacing_mut().item_spacing = Vec2::new(0.0, 6.0);
                     if let Some((frac, left)) = progress {
                         let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(inner.min(300.0), 4.0), Sense::hover());
@@ -965,6 +1015,10 @@ pub fn details_modal(ctx: &egui::Context, entry: &LibraryEntry, cx: &mut BrowseC
                     }
                     ui.label(RichText::new(facts.join("  \u{00b7}  ")).size(14.5).color(Theme::TEXT));
                     ui.add_space(6.0);
+                    if entry.kind == MediaKind::Video && meta.as_ref().is_none_or(|m| !m.audio_only) {
+                        online_section(ui, path, cx.online);
+                        ui.add_space(6.0);
+                    }
                     let location = entry.path.to_string_lossy();
                     ui.add(egui::Label::new(RichText::new(location.as_ref()).size(12.5).color(Theme::TEXT_FAINT)).wrap());
                     if entry.in_history {
@@ -975,7 +1029,104 @@ pub fn details_modal(ctx: &egui::Context, entry: &LibraryEntry, cx: &mut BrowseC
                         }
                     }
                 });
+            });
         });
 
-    close || modal.should_close()
+    let closed = close || modal.should_close();
+    if closed {
+        cx.online.search = None;
+    }
+    closed
+}
+
+/// Movie or show details from the web, with the tools to correct a wrong match.
+fn online_section(ui: &mut Ui, path: &Path, online: &mut OnlineInfo) {
+    if !online.available() {
+        return;
+    }
+    let link = |text: &str| egui::Link::new(RichText::new(text).size(12.5).color(Theme::ACCENT_SOFT));
+    let searching = online.search.as_ref().is_some_and(|s| s.path == path);
+
+    if let Some(info) = online.info(path).cloned() {
+        if let Some(e) = &info.episode {
+            let name = if e.name.is_empty() { String::new() } else { format!(" \u{00b7} {}", e.name) };
+            ui.label(RichText::new(format!("Season {}, episode {}{name}", e.season, e.number)).font(Theme::font_semibold(15.0)).color(Theme::TEXT));
+        }
+        let mut line: Vec<String> = Vec::new();
+        line.extend(info.rating.as_ref().map(|r| format!("IMDb {r}/10")));
+        line.extend(Some(info.year.clone()).filter(|y| !y.is_empty()));
+        line.extend(Some(info.genres.iter().take(3).cloned().collect::<Vec<_>>().join(", ")).filter(|g| !g.is_empty()));
+        if !line.is_empty() {
+            ui.label(RichText::new(line.join("  \u{00b7}  ")).size(13.5).color(Theme::TEXT_MUTED));
+        }
+        if !info.plot().is_empty() {
+            ui.add_space(4.0);
+            ui.add(egui::Label::new(RichText::new(info.plot()).size(14.0).color(Theme::TEXT)).wrap());
+            ui.add_space(4.0);
+        }
+        for (label, people) in [("Director", &info.directors), ("Cast", &info.cast)] {
+            if !people.is_empty() {
+                let text = format!("{label}: {}", people.iter().take(6).cloned().collect::<Vec<_>>().join(", "));
+                ui.add(egui::Label::new(RichText::new(text).size(13.0).color(Theme::TEXT_MUTED)).wrap());
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            if ui.add(link("View on IMDb")).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(info.imdb_url()));
+            }
+            if !searching && ui.add(link("Wrong title?")).on_hover_text("Pick the right movie or show").clicked() {
+                online.open_search(path);
+            }
+            if ui.add(link("Remove info")).on_hover_text("Show the file's own name and picture again").clicked() {
+                online.remove(path);
+            }
+        });
+    } else if online.is_busy(path) {
+        ui.label(RichText::new("Looking up this title\u{2026}").size(13.0).color(Theme::TEXT_FAINT));
+    } else if !searching && ui.add(link("Find movie or show info")).on_hover_text("Searches online for the title you enter").clicked() {
+        online.open_search(path);
+    }
+
+    if online.search.as_ref().is_some_and(|s| s.path == path) {
+        title_search(ui, path, online);
+    }
+}
+
+fn title_search(ui: &mut Ui, path: &Path, online: &mut OnlineInfo) {
+    let mut submit = false;
+    let mut chosen = None;
+    if let Some(s) = &mut online.search {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            let edit = ui.add(egui::TextEdit::singleline(&mut s.query).hint_text("Movie or show title").desired_width(280.0));
+            submit = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            submit |= ui.button("Search").clicked();
+        });
+        match &s.results {
+            _ if s.busy => {
+                ui.label(RichText::new("Searching\u{2026}").size(13.0).color(Theme::TEXT_FAINT));
+            }
+            Some(Ok(found)) if found.is_empty() => {
+                ui.label(RichText::new("Nothing found. Try a shorter title.").size(13.0).color(Theme::TEXT_FAINT));
+            }
+            Some(Ok(found)) => {
+                for c in found {
+                    if option_row(ui, false, &c.label()).clicked() {
+                        chosen = Some(c.clone());
+                    }
+                }
+            }
+            Some(Err(_)) => {
+                ui.label(RichText::new("Couldn't reach the movie database. Check your connection.").size(13.0).color(Theme::TEXT_FAINT));
+            }
+            None => {}
+        }
+    }
+    if let Some(c) = chosen {
+        online.choose(path, c);
+    } else if submit {
+        online.run_search();
+    }
 }

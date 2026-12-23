@@ -7,8 +7,8 @@ fn main() {
         if is_release {
             let mut res = winres::WindowsResource::new();
             res.set_icon("assets/windows/icon.ico");
-            res.set("FileDescription", env!("CARGO_PKG_DESCRIPTION"));
-            res.set("ProductName", "AirMedia");
+            res.set("FileDescription", "AirMedia Player");
+            res.set("ProductName", "AirMedia Player");
             res.set("OriginalFilename", "airmedia.exe");
             res.set("LegalCopyright", "Copyright (C) 2026 AirMedia Contributors");
             res.set("CompanyName", env!("CARGO_PKG_AUTHORS"));

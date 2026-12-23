@@ -62,7 +62,7 @@ fn body(ui: &mut Ui, updater: &mut Updater) -> BannerAction {
     let one_click = updater.kind.one_click();
     match updater.state.clone() {
         UpdateState::Available(release) => {
-            ui.label(RichText::new(format!("AirMedia {} is available", release.version)).color(Theme::TEXT));
+            ui.label(RichText::new(format!("AirMedia Player {} is available", release.version)).color(Theme::TEXT));
             let link = |ui: &mut Ui, label: &str, url: &str| {
                 if ui.button(label).clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
@@ -87,15 +87,15 @@ fn body(ui: &mut Ui, updater: &mut Updater) -> BannerAction {
         }
         UpdateState::Downloading { release, received, total } => {
             let frac = if total > 0 { received as f32 / total as f32 } else { 0.0 };
-            ui.label(RichText::new(format!("Downloading AirMedia {}", release.version)).color(Theme::TEXT));
+            ui.label(RichText::new(format!("Downloading AirMedia Player {}", release.version)).color(Theme::TEXT));
             ui.add(egui::ProgressBar::new(frac.clamp(0.0, 1.0)).desired_width(160.0).show_percentage());
         }
         UpdateState::Ready { release, .. } => {
-            ui.label(RichText::new(format!("AirMedia {} is ready to install", release.version)).color(Theme::TEXT));
+            ui.label(RichText::new(format!("AirMedia Player {} is ready to install", release.version)).color(Theme::TEXT));
             if accent_button(ui, "Restart now") {
                 return BannerAction::RestartNow;
             }
-            if ui.button("Later").on_hover_text("Install when AirMedia closes").clicked() {
+            if ui.button("Later").on_hover_text("Install when AirMedia Player closes").clicked() {
                 updater.install_later();
             }
         }

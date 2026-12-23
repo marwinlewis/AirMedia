@@ -1,8 +1,8 @@
 @echo off
 setlocal
-title AirMedia Installer
+title AirMedia Player Installer
 echo ==========================================================
-echo        AirMedia - Desktop Installation and Setup
+echo        AirMedia Player - Desktop Installation and Setup
 echo ==========================================================
 
 REM Check if native Inno Setup installer exists

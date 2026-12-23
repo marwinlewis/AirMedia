@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleName</key>
-    <string>AirMedia</string>
+    <string>AirMedia Player</string>
     <key>CFBundleDisplayName</key>
-    <string>AirMedia</string>
+    <string>AirMedia Player</string>
     <key>CFBundleIdentifier</key>
     <string>io.github.airmedia.player</string>
     <key>CFBundleVersion</key>

@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 $ProjectRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
 Push-Location $ProjectRoot
 
-Write-Host "==> Generating AirMedia multi-platform assets from assets/airmedia.svg..." -ForegroundColor Cyan
+Write-Host "==> Generating AirMedia Player multi-platform assets from assets/airmedia.svg..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Path (Join-Path $ProjectRoot "dist") -Force | Out-Null
 cargo run --example generate_assets
 

@@ -2,7 +2,7 @@
 
 ## libmpv
 
-AirMedia plays media through **libmpv**, shipped as `libmpv-2.dll` on Windows.
+AirMedia Player plays media through **libmpv**, shipped as `libmpv-2.dll` on Windows.
 
 - License: GNU LGPL v2.1 or later
 - Project: https://mpv.io

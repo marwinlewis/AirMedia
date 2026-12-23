@@ -258,20 +258,10 @@ impl MenuBarView {
         ui.menu_button("Audio", |ui| {
             ui.menu_button("Track", |ui| {
                 let mut chosen = None;
-                if let Some(info) = &player.media_info {
-                    for (idx, a) in info.audio_streams().iter().enumerate() {
-                        let lang = a
-                            .tags
-                            .as_ref()
-                            .and_then(|t| t.get("language"))
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("und");
-                        let codec = a.codec_name.as_deref().unwrap_or("audio");
-                        let label = format!("Track {} · {} · {}", idx + 1, codec, lang);
-                        if ui.selectable_label(player.active_audio_track == idx, label).clicked() {
-                            chosen = Some(idx);
-                            ui.close();
-                        }
+                for (idx, label) in player.audio_track_labels().into_iter().enumerate() {
+                    if ui.selectable_label(player.active_audio_track == idx, label).clicked() {
+                        chosen = Some(idx);
+                        ui.close();
                     }
                 }
                 if let Some(idx) = chosen {
@@ -373,7 +363,7 @@ impl MenuBarView {
             *cx.show_shortcuts = true;
             ui.close();
         }
-        if item(ui, "About AirMedia", "").clicked() {
+        if item(ui, "About AirMedia Player", "").clicked() {
             *cx.show_about = true;
             ui.close();
         }

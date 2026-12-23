@@ -94,7 +94,7 @@ fi
 CURRENT_VERSION=$(grep -m1 '^version = ' "${CARGO_TOML}" | cut -d '"' -f2)
 
 echo "=========================================================="
-echo "  AirMedia Multi-Platform Version Bump Tool"
+echo "  AirMedia Player Multi-Platform Version Bump Tool"
 echo "=========================================================="
 echo "Current version: ${CURRENT_VERSION}"
 
@@ -259,7 +259,7 @@ if [ "${DRY_RUN}" = false ] && { [ "${DO_COMMIT}" = true ] || [ "${DO_TAG}" = tr
         git commit -m "chore(release): bump version to ${NEW_VERSION}" || echo "  [GIT] Nothing to commit or commit skipped."
 
         if [ "${DO_TAG}" = true ] || [ "${DO_PUSH}" = true ]; then
-            git tag -a "v${NEW_VERSION}" -m "AirMedia Release v${NEW_VERSION}"
+            git tag -a "v${NEW_VERSION}" -m "AirMedia Player Release v${NEW_VERSION}"
             echo "  [GIT] Created tag: v${NEW_VERSION}"
         fi
 

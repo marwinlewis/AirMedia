@@ -68,6 +68,10 @@ impl InfoDialog {
 
                 for (idx, a) in info.audio_streams().iter().enumerate() {
                     let mut audio = Vec::new();
+                    if let Some(code) = crate::media::lang::stream_language(a) {
+                        let name = crate::media::lang::language_name(code).unwrap_or(code);
+                        audio.push(("Language", name.to_string()));
+                    }
                     let codec = a.codec_name.as_deref().unwrap_or("unknown");
                     audio.push(("Codec", a.codec_long_name.clone().unwrap_or_else(|| codec.to_string())));
                     if let Some(sr) = &a.sample_rate {

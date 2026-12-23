@@ -109,6 +109,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     ),
     sc("Up / Down", "Volume up / down (5%)", Group::AudioVideo),
     sc("M", "Mute / Unmute", Group::AudioVideo),
+    sc("Shift + A", "Next audio track (language)", Group::AudioVideo),
     sc(
         "Mouse wheel",
         "Adjust volume over the video",

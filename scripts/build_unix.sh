@@ -21,7 +21,7 @@ if [ "${OS}" = "darwin" ]; then
 fi
 ARCH="$(uname -m)"
 
-echo "=== AirMedia Production Release Build (${OS}-${ARCH} v${VERSION}) ==="
+echo "=== AirMedia Player Production Release Build (${OS}-${ARCH} v${VERSION}) ==="
 
 # 1. Verify Rust Toolchain
 echo "[1/5] Verifying toolchain..."

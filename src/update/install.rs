@@ -38,7 +38,7 @@ pub fn detect_kind() -> InstallKind {
     }
 }
 
-/// `…/AirMedia.app` when `exe` is `…/AirMedia.app/Contents/MacOS/<bin>`.
+/// `…/AirMedia Player.app` when `exe` is `…/AirMedia Player.app/Contents/MacOS/<bin>`.
 fn app_bundle(exe: &Path) -> Option<PathBuf> {
     let bundle = exe.parent()?.parent()?.parent()?;
     (bundle.extension()? == "app").then(|| bundle.to_path_buf())

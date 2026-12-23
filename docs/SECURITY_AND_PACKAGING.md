@@ -1,6 +1,6 @@
-# AirMedia Production Release & Antivirus Security Guide
+# AirMedia Player Production Release & Antivirus Security Guide
 
-This document details the hardening steps, packaging architecture, and false-positive mitigation procedures implemented for AirMedia production releases across Windows, macOS, and Linux.
+This document details the hardening steps, packaging architecture, and false-positive mitigation procedures implemented for AirMedia Player production releases across Windows, macOS, and Linux.
 
 ---
 
@@ -16,7 +16,7 @@ The primary triggers are:
 
 ---
 
-## 2. Hardening Measures Implemented in AirMedia
+## 2. Hardening Measures Implemented in AirMedia Player
 
 ### A. Windows Hardening
 - **Embedded Win32 Application Manifest** (`assets/windows/airmedia.manifest`):
@@ -24,8 +24,8 @@ The primary triggers are:
   - `supportedOS` GUIDs: Explicitly targets Windows 10, Windows 11, Windows 8.1, and Windows 7, preventing legacy compatibility shims.
   - `PerMonitorV2` High-DPI awareness: Native rendering on multi-monitor setups.
 - **Embedded PE `VERSIONINFO` Resource** (via `winres` and `build.rs`):
-  - FileDescription: `AirMedia - GPU Accelerated Media Player`
-  - ProductName: `AirMedia`
+  - FileDescription: `AirMedia Player`
+  - ProductName: `AirMedia Player`
   - CompanyName: `AirMedia Open Source Project`
   - LegalCopyright: `Copyright (C) 2026 AirMedia Contributors`
   - Version: Matched to `Cargo.toml`
@@ -43,11 +43,11 @@ The primary triggers are:
 
 ### B. macOS Hardening
 - **Native `.app` Application Bundle**:
-  - Built as a standard macOS bundle (`AirMedia.app`) containing `Contents/MacOS`, `Contents/Resources`, `Info.plist`, and `PkgInfo`.
+  - Built as a standard macOS bundle (`AirMedia Player.app`) containing `Contents/MacOS`, `Contents/Resources`, `Info.plist`, and `PkgInfo`.
   - Registered document types for audio and video file formats.
   - Discrete GPU automatic switching enabled (`NSSupportsAutomaticGraphicsSwitching`).
 - **Code Signing with Hardened Runtime**:
-  - `codesign --deep --force --options runtime --sign - "AirMedia.app"` applied automatically.
+  - `codesign --deep --force --options runtime --sign - "AirMedia Player.app"` applied automatically.
   - Enables Hardened Runtime (`--options runtime`) required for Apple Notarization and Gatekeeper compatibility.
 - **DMG Disk Image**:
   - Universal binary (`arm64` + `x86_64`) packaged into an Apple Disk Image (`.dmg`) with an `/Applications` symlink for drag-and-drop installation.
@@ -91,7 +91,7 @@ If a newly published release triggers a heuristic warning before community reput
 1. Visit [Microsoft Security Intelligence Submission Portal](https://www.microsoft.com/en-us/wdsi/filesubmission).
 2. Select **Software developer** submission.
 3. Upload `airmedia.exe` and `airmedia-setup.exe`.
-4. Fill in product name: `AirMedia`, vendor: `AirMedia Open Source`.
+4. Fill in product name: `AirMedia Player`, vendor: `AirMedia Open Source`.
 5. Under detection details, specify: *"Clean open-source Rust media player. False positive heuristic detection."*
 6. Microsoft typically analyzes and clears legitimate open-source submissions within 2 to 6 hours, pushing updated definitions globally to Windows Defender.
 
@@ -108,8 +108,8 @@ If a newly published release triggers a heuristic warning before community reput
 - Alternatively, right-click the downloaded `.zip` or `.exe`, select **Properties**, check **Unblock** at the bottom, and click **OK**.
 
 ### macOS (Gatekeeper)
-- Right-click (or Control-click) `AirMedia.app` and choose **Open**, then click **Open** in the dialog.
+- Right-click (or Control-click) `AirMedia Player.app` and choose **Open**, then click **Open** in the dialog.
 - Or run in Terminal:
   ```bash
-  xattr -d com.apple.quarantine /Applications/AirMedia.app
+  xattr -d com.apple.quarantine "/Applications/AirMedia Player.app"
   ```

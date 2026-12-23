@@ -1,4 +1,4 @@
-# Releasing AirMedia
+# Releasing AirMedia Player
 
 ## In-app updater signing (one-time setup)
 

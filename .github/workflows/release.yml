@@ -256,7 +256,7 @@ jobs:
             exit 1
           fi
           minisign -S -s "${KEY}" -m dist/SHA256SUMS.txt -x dist/SHA256SUMS.txt.minisig \
-            -t "AirMedia ${GITHUB_REF_NAME} ${GITHUB_SHA}"
+            -t "AirMedia Player ${GITHUB_REF_NAME} ${GITHUB_SHA}"
           rm -f "${KEY}"
           cat dist/SHA256SUMS.txt.minisig
 
@@ -279,7 +279,7 @@ jobs:
             exit 1
           fi
           echo "RELEASE_TAG=${TAG}" >> $GITHUB_ENV
-          echo "RELEASE_TITLE=AirMedia ${TAG}" >> $GITHUB_ENV
+          echo "RELEASE_TITLE=AirMedia Player ${TAG}" >> $GITHUB_ENV
 
       - name: Publish Release to GitHub
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2

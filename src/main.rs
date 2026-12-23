@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use airmedia::app::AirMediaApp;
-use airmedia::app_info::APP_NAME;
+use airmedia::app_info::{APP_ID, APP_NAME};
 use airmedia::media::is_url;
 use airmedia::ui;
 use eframe::egui;
@@ -37,6 +37,8 @@ fn main() -> eframe::Result<()> {
         .with_inner_size([1280.0, 780.0])
         .with_min_inner_size([480.0, 400.0])
         .with_title(if incognito { format!("{APP_NAME} (Incognito)") } else { APP_NAME.to_string() })
+        // Must match StartupWMClass / the .desktop file name, not the display name.
+        .with_app_id(APP_ID)
         .with_decorations(false)
         .with_active(true)
         .with_drag_and_drop(true)
