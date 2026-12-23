@@ -82,7 +82,7 @@ if ($CargoTomlRaw -match '(?m)^\[package\][\s\S]*?^version\s*=\s*"([^"]+)"') {
 }
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "  AirMedia Multi-Platform Version Bump Tool" -ForegroundColor Cyan
+Write-Host "  AirMedia Player Multi-Platform Version Bump Tool" -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host "Current version: $CurrentVersion" -ForegroundColor Yellow
 
@@ -287,7 +287,7 @@ if (-not $DryRun -and ($Commit -or $Tag -or $Push)) {
         # Tag
         if ($Tag -or $Push) {
             $TagName = "v$NewVersion"
-            & git tag -a "$TagName" -m "AirMedia Release $TagName"
+            & git tag -a "$TagName" -m "AirMedia Player Release $TagName"
             if ($LASTEXITCODE -eq 0) {
                 Write-Host "  [GIT] Created tag: '$TagName'" -ForegroundColor Green
             } else {

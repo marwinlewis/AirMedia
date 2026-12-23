@@ -15,7 +15,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "       AirMedia - Modern Media Player Installation        " -ForegroundColor Cyan
+Write-Host "       AirMedia Player - Modern Media Player Installation        " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 $SourceDir = $PSScriptRoot
@@ -51,12 +51,12 @@ if ($SysFfmpeg -and $SysFfprobe) {
 } else {
     Write-Host "  [!] Codecs not detected in PATH." -ForegroundColor DarkYellow
     Write-Host "      You can install FFmpeg anytime with: winget install Gyan.FFmpeg" -ForegroundColor Gray
-    Write-Host "      Or use AirMedia's built-in Codec Setup Manager on first launch." -ForegroundColor Gray
+    Write-Host "      Or use AirMedia Player's built-in Codec Setup Manager on first launch." -ForegroundColor Gray
 }
 
 # 2. Install AirMedia Binary to User Programs directory
 Write-Host ""
-Write-Host "[2/3] Installing AirMedia application..." -ForegroundColor Yellow
+Write-Host "[2/3] Installing AirMedia Player application..." -ForegroundColor Yellow
 $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\AirMedia"
 if (-not (Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
@@ -80,29 +80,32 @@ Write-Host "[3/3] Creating application shortcuts..." -ForegroundColor Yellow
 $WshShell = New-Object -ComObject WScript.Shell
 
 $DesktopPath = [Environment]::GetFolderPath("Desktop")
-$DesktopLnk = Join-Path $DesktopPath "AirMedia.lnk"
+# Remove shortcuts created under the app's former name ("AirMedia").
+Remove-Item (Join-Path $DesktopPath "AirMedia.lnk") -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\AirMedia\AirMedia.lnk") -Force -ErrorAction SilentlyContinue
+$DesktopLnk = Join-Path $DesktopPath "AirMedia Player.lnk"
 $Shortcut = $WshShell.CreateShortcut($DesktopLnk)
 $Shortcut.TargetPath = $InstalledExe
 $Shortcut.WorkingDirectory = $InstallDir
-$Shortcut.Description = "AirMedia - Ultra-Lightweight Modern GPU Media Player"
+$Shortcut.Description = "AirMedia Player - Ultra-Lightweight Modern GPU Media Player"
 $Shortcut.Save()
 Write-Host "  [OK] Desktop shortcut created." -ForegroundColor Gray
 
-$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\AirMedia"
+$StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\AirMedia Player"
 if (-not (Test-Path $StartMenuDir)) {
     New-Item -ItemType Directory -Path $StartMenuDir -Force | Out-Null
 }
-$StartMenuLnk = Join-Path $StartMenuDir "AirMedia.lnk"
+$StartMenuLnk = Join-Path $StartMenuDir "AirMedia Player.lnk"
 $SmShortcut = $WshShell.CreateShortcut($StartMenuLnk)
 $SmShortcut.TargetPath = $InstalledExe
 $SmShortcut.WorkingDirectory = $InstallDir
-$SmShortcut.Description = "AirMedia - Ultra-Lightweight Modern GPU Media Player"
+$SmShortcut.Description = "AirMedia Player - Ultra-Lightweight Modern GPU Media Player"
 $SmShortcut.Save()
 Write-Host "  [OK] Start Menu shortcut created." -ForegroundColor Gray
 
 Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "         AirMedia Installation Finished!                  " -ForegroundColor Green
+Write-Host "         AirMedia Player Installation Finished!                  " -ForegroundColor Green
 Write-Host "==========================================================" -ForegroundColor Cyan
 
 if (-not $NoLaunch -and -not $Silent) {

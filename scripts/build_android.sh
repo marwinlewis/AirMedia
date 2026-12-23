@@ -7,14 +7,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 echo "=========================================================="
-echo "  AirMedia Android Production Release Build"
+echo "  AirMedia Player Android Production Release Build"
 echo "=========================================================="
 
 cd "${PROJECT_ROOT}"
 
 # 1. Extract Version from Cargo.toml
 VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d '"' -f2)
-echo "==> Building AirMedia v${VERSION} for Android..."
+echo "==> Building AirMedia Player v${VERSION} for Android..."
 
 # 2. Synchronize High-Resolution Assets
 echo "[1/5] Synchronizing multi-resolution icons..."

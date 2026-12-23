@@ -4,6 +4,7 @@ pub mod app_info;
 pub mod clip;
 pub mod library;
 pub mod media;
+pub mod online;
 pub mod persistence;
 pub mod playlist;
 pub mod shortcuts;
@@ -21,7 +22,7 @@ fn android_main(app: AndroidApp) {
     native_options.android_app = Some(app);
 
     let _ = eframe::run_native(
-        "AirMedia",
+        app_info::APP_NAME,
         native_options,
         Box::new(|cc| {
             ui::theme::Theme::install(&cc.egui_ctx);

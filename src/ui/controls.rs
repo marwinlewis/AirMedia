@@ -1080,29 +1080,13 @@ fn tracks_menu(ui: &mut Ui, player: &mut MediaPlayer) {
 
         section_label(audio, "Audio");
         let mut chosen = None;
-        if let Some(info) = &player.media_info {
-            let streams = info.audio_streams();
-            if streams.is_empty() {
-                audio.label(RichText::new("No audio tracks").color(Theme::TEXT_FAINT));
-            }
-            for (idx, a) in streams.iter().enumerate() {
-                let tag = |key: &str| {
-                    a.tags
-                        .as_ref()
-                        .and_then(|t| t.get(key))
-                        .and_then(|v| v.as_str())
-                };
-                let name = tag("title").or(tag("language")).unwrap_or("Track");
-                let codec = a.codec_name.as_deref().unwrap_or("audio");
-                if option_row(
-                    audio,
-                    player.active_audio_track == idx,
-                    &format!("{name} \u{00b7} {codec}"),
-                )
-                .clicked()
-                {
-                    chosen = Some(idx);
-                }
+        let labels = player.audio_track_labels();
+        if labels.is_empty() {
+            audio.label(RichText::new("No audio tracks").color(Theme::TEXT_FAINT));
+        }
+        for (idx, label) in labels.iter().enumerate() {
+            if option_row(audio, player.active_audio_track == idx, label).clicked() {
+                chosen = Some(idx);
             }
         }
         if let Some(idx) = chosen {

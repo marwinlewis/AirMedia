@@ -8,7 +8,7 @@
 ; ==============================================================================
 
 #ifndef MyAppName
-#define MyAppName "AirMedia"
+#define MyAppName "AirMedia Player"
 #endif
 
 #ifndef MyAppVersion
@@ -34,8 +34,11 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}
-DefaultDirName={autopf}\{#MyAppName}
+; Folder keeps the short name so upgrades and install_windows.ps1 share one location.
+DefaultDirName={autopf}\AirMedia
 DefaultGroupName={#MyAppName}
+; Don't reuse the "AirMedia" group of versions released before the rename.
+UsePreviousGroup=no
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
@@ -64,7 +67,14 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
-Name: "associate_video"; Description: "Associate AirMedia with common video files (.mp4, .mkv, .webm)"; GroupDescription: "File Associations:"
+Name: "associate_video"; Description: "Associate AirMedia Player with common video files (.mp4, .mkv, .webm)"; GroupDescription: "File Associations:"
+
+[InstallDelete]
+; Shortcuts created under the former name "AirMedia".
+Type: files; Name: "{autoprograms}\AirMedia\AirMedia.lnk"
+Type: files; Name: "{autoprograms}\AirMedia\Uninstall AirMedia.lnk"
+Type: dirifempty; Name: "{autoprograms}\AirMedia"
+Type: files; Name: "{autodesktop}\AirMedia.lnk"
 
 [Files]
 Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -84,7 +94,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilen
 Root: HKCU; Subkey: "Software\Classes\.mp4\OpenWithProgids"; ValueType: string; ValueName: "AirMedia.Video"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate_video
 Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithProgids"; ValueType: string; ValueName: "AirMedia.Video"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate_video
 Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithProgids"; ValueType: string; ValueName: "AirMedia.Video"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate_video
-Root: HKCU; Subkey: "Software\Classes\AirMedia.Video"; ValueType: string; ValueName: ""; ValueData: "AirMedia Video File"; Flags: uninsdeletekey; Tasks: associate_video
+Root: HKCU; Subkey: "Software\Classes\AirMedia.Video"; ValueType: string; ValueName: ""; ValueData: "AirMedia Player Video File"; Flags: uninsdeletekey; Tasks: associate_video
 Root: HKCU; Subkey: "Software\Classes\AirMedia.Video\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Tasks: associate_video
 Root: HKCU; Subkey: "Software\Classes\AirMedia.Video\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: associate_video
 

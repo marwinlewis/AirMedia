@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=AirMedia
+Name=AirMedia Player
 Comment=Ultra-lightweight modern GPU-accelerated media player
 Exec=airmedia %U
 Icon=airmedia

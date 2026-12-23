@@ -1,7 +1,9 @@
 use crate::ab_loop::AbLoop;
+use crate::app_info::APP_NAME;
 use crate::library::{display_title, library_signature, Library};
 use crate::media::HwAccelMode;
 use crate::media::{is_url, MediaPlayer};
+use crate::online::OnlineInfo;
 use crate::persistence::SessionState;
 use crate::playlist::{Playlist, RepeatMode};
 use crate::ui::about_dialog::AboutDialog;
@@ -92,6 +94,8 @@ pub struct AirMediaApp {
     applied_always_on_top: Option<bool>,
     logo_cache: LogoCache,
     artwork: ArtworkCache,
+    /// Movie and show details looked up on the web.
+    online: OnlineInfo,
     library: Library,
     library_signature: Option<u64>,
     /// Per-run memo of file existence: a dead network drive must not stall every rebuild.
@@ -133,6 +137,7 @@ impl AirMediaApp {
         let mut player = MediaPlayer::new();
         player.hw_accel = preferences_state.hw_accel;
         player.set_volume(preferences_state.default_volume);
+        player.preferred_audio = preferences_state.audio_language.clone();
         player.audio_filter = session.equalizer.audio_filter();
         player.video_filter = session.equalizer.video_filter();
 
@@ -181,6 +186,7 @@ impl AirMediaApp {
             applied_always_on_top: None,
             logo_cache: LogoCache::default(),
             artwork: ArtworkCache::new(incognito),
+            online: OnlineInfo::new(incognito),
             library: Library::default(),
             library_signature: None,
             known_paths: HashMap::new(),
@@ -415,6 +421,9 @@ impl AirMediaApp {
                 }
             }
             if let Some(path) = &current {
+                if self.player.media_info.as_ref().is_some_and(|m| m.primary_video_stream().is_some()) {
+                    self.online.request(path, Some(self.player.duration_secs));
+                }
                 self.session.push_recent(path);
                 if !is_url(path) {
                     if let Some(pos) = self.session.resume_position(path) {
@@ -597,6 +606,7 @@ impl AirMediaApp {
                 }
                 BrowseAction::ForgetHistory(path) => {
                     self.session.forget(&path);
+                    self.online.forget(&path);
                     self.set_toast("Removed from history");
                 }
                 BrowseAction::OpenFile => self.open_file_dialog(),
@@ -651,7 +661,8 @@ impl AirMediaApp {
             if let Some(c) = codec {
                 tech.push(c.to_uppercase());
             }
-            Some((display_title(path), tech.join(" \u{00b7} ")))
+            let title = self.online.info(path).map_or_else(|| display_title(path), |i| i.full_title());
+            Some((title, tech.join(" \u{00b7} ")))
         }
     }
 
@@ -988,8 +999,14 @@ impl AirMediaApp {
             self.open_file_dialog();
         }
 
+        // Shift+A: Next audio track
+        if has_media && !ctrl && input.modifiers.shift && input.key_pressed(Key::A) {
+            let label = self.player.cycle_audio_track();
+            self.set_toast(label.map_or("No other audio track".to_string(), |l| format!("Audio: {l}")));
+        }
+
         // A: Cycle Aspect Ratio
-        if !ctrl && input.key_pressed(Key::A) {
+        if !ctrl && !input.modifiers.shift && input.key_pressed(Key::A) {
             let next_mode = match self.canvas.aspect_mode {
                 AspectRatioMode::Fit => AspectRatioMode::Fill,
                 AspectRatioMode::Fill => AspectRatioMode::Force16_9,
@@ -1160,6 +1177,7 @@ impl AirMediaApp {
         let mut cx = BrowseCx {
             library: &self.library,
             art: &mut self.artwork,
+            online: &mut self.online,
             session: &self.session,
             now_playing: current.as_deref(),
             is_playing: self.player.is_playing,
@@ -1486,6 +1504,11 @@ impl eframe::App for AirMediaApp {
         }
 
         self.artwork.begin_frame(&ctx);
+        self.online.auto = self.preferences_state.online_info;
+        for path in self.online.poll(&ctx) {
+            let image = self.online.image(&path);
+            self.artwork.set_online_image(&path, image);
+        }
         let updater = self.updater.get_or_insert_with(|| {
             let mut u = crate::update::Updater::new(ctx.clone());
             // A private window is a second instance: leave updating to the main one.
@@ -1578,13 +1601,13 @@ impl eframe::App for AirMediaApp {
         }
 
         let app_name = if self.incognito {
-            "AirMedia (Incognito)"
+            format!("{APP_NAME} (Incognito)")
         } else {
-            "AirMedia"
+            APP_NAME.to_string()
         };
         let window_title = match self.now_labels() {
             Some((title, _)) => format!("{title} \u{2014} {app_name}"),
-            None => app_name.to_string(),
+            None => app_name,
         };
         if window_title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(window_title.clone()));

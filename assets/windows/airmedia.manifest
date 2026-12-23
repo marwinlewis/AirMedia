@@ -6,7 +6,7 @@
     name="AirMedia.AirMedia"
     type="win32"
   />
-  <description>AirMedia GPU Accelerated Media Player</description>
+  <description>AirMedia Player - GPU Accelerated Media Player</description>
 
   <!-- Request standard user execution level (avoids UAC elevation and installer heuristics) -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">

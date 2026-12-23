@@ -1,9 +1,9 @@
-# AirMedia 🚀
+# AirMedia Player 🚀
 > **Ultra-Lightweight, Modern, GPU-Accelerated Media Player written in Rust**
 
-AirMedia is an ultra-fast, modern media player designed to deliver the rich feature set of VLC while staying exceptionally lightweight (<13 MB binary, starts up in milliseconds, negligible RAM usage). It leverages modern hardware acceleration technologies to run video and audio decoding and presentation directly on the GPU.
+AirMedia Player is an ultra-fast, modern media player designed to deliver the rich feature set of VLC while staying exceptionally lightweight (<13 MB binary, starts up in milliseconds, negligible RAM usage). It leverages modern hardware acceleration technologies to run video and audio decoding and presentation directly on the GPU.
 
-![AirMedia home screen with a featured banner and a row of items to resume](docs/screenshots/home.png)
+![AirMedia Player home screen with a featured banner and a row of items to resume](docs/screenshots/home.png)
 
 ---
 
@@ -32,7 +32,7 @@ AirMedia is an ultra-fast, modern media player designed to deliver the rich feat
   - **Force 16:9, 4:3, 21:9 (Ultrawide), 1:1, or 100% Original**.
 
 ### 2. Multi-Backend Hardware Video Acceleration (GPU)
-AirMedia supports seamless on-the-fly hardware decoding through:
+AirMedia Player supports seamless on-the-fly hardware decoding through:
 - **DirectX 11 (D3D11VA)**: Default low-overhead hardware decoding on Windows.
 - **DirectX 12 (D3D12VA)**: Next-gen DirectX 12 hardware acceleration.
 - **NVIDIA NVDEC (CUDA)**: Dedicated silicon decoder engines on NVIDIA GPUs.
@@ -51,7 +51,7 @@ AirMedia supports seamless on-the-fly hardware decoding through:
 
 ## 🖥️ Interface
 
-AirMedia is built around two screens: a library to browse and a player that gets out of the way.
+AirMedia Player is built around two screens: a library to browse and a player that gets out of the way.
 
 1. **Home**: a transparent navigation bar over a full-bleed banner featuring what is playing, what you can resume or what is
    next, followed by horizontally scrolling rows: *Pick Up Where You Left Off*, *Your Playlist*, *Recently Played*, *Videos*,
@@ -61,6 +61,8 @@ AirMedia is built around two screens: a library to browse and a player that gets
    right-click to add to or remove from the playlist or history. Progress bars show how far you got.
 3. **Videos / Music / Search**: responsive grids that stay smooth with thousands of items. `Ctrl + F` searches titles and folders.
 4. **Details**: *More Info* opens an overlay with artwork, metadata, *Resume* / *Start Over* and playlist actions.
+   Movies and shows also get their IMDb rating, plot, genres, cast and artwork, matched by file name (`Movie (2010).mkv`,
+   `Show S01E02.mkv`). *Wrong title?* lets you pick another match, and any video can be looked up by hand.
 5. **Player**: edge-to-edge video with a back button and title on top, and the seek bar (floating timestamp, A-B markers, draggable clip handles) and
    transport at the bottom: contextual previous/next frame buttons when paused, play/pause, ±10 s, volume (0–150%, with a 100% mark), elapsed / total or remaining time, previous /
    next, shuffle, repeat, clip mode (scissors), screenshot camera button, playlist, speed, **audio & subtitles** (tracks, delay, load a file), **settings** (speed, aspect ratio,
@@ -77,8 +79,15 @@ AirMedia is built around two screens: a library to browse and a player that gets
     the next launch (files resume where you stopped if you were more than 30 s in and not near the end).
 11. **Subtitles**: sidecar files (`movie.srt`, `movie.en.srt`, `.vtt`, `.ass`) load automatically; embedded text tracks are
     extracted in the background. UTF-8, UTF-16 and legacy Windows-1252 files are supported.
-12. **Auto-hide**: controls and the cursor hide after a configurable idle time while a video plays.
-13. **Clip mode & frame stepping**: cut clips with a docked clip bar (`X`), draggable seek handles, frame nudging, range preview looping, and fast (stream copy) or frame-accurate (re-encode) background export. Contextual previous/next frame buttons flank play/pause when paused.
+12. **Several audio languages**: switch tracks from the audio & subtitles menu or with `Shift + A`. The next episode keeps the
+    language you picked, and *Preferences → Audio language* sets the one to start with.
+13. **Auto-hide**: controls and the cursor hide after a configurable idle time while a video plays.
+14. **Clip mode & frame stepping**: cut clips with a docked clip bar (`X`), draggable seek handles, frame nudging, range preview looping, and fast (stream copy) or frame-accurate (re-encode) background export. Contextual previous/next frame buttons flank play/pause when paused.
+
+**Online info and privacy**: details come from [Cinemeta](https://v3-cinemeta.strem.io/manifest.json), a public catalogue based on
+IMDb ids. Only the title, year and season/episode read from the file name are sent, and only for episodes and videos of 40 minutes
+or more, unless you search by hand. Results are stored in `<config>/online_info.json` and `<config>/online_art`. Turn it off under
+*Preferences → Library*; incognito windows never use it. AirMedia Player is not affiliated with IMDb or Stremio.
 
 ---
 
@@ -103,6 +112,7 @@ AirMedia is built around two screens: a library to browse and a player that gets
 | `Shift + [ / Shift + ]` | Clip mode: set start / end at playhead |
 | `Up / Down` | Volume up / down (5%) |
 | `M` | Mute / Unmute |
+| `Shift + A` | Next audio track (language) |
 | `Mouse wheel` | Adjust volume over the video |
 | `Ctrl + E` | Equalizer & video filters |
 | `A` | Cycle aspect ratio (Fit, Fill, 16:9, 4:3, 21:9, Original) |
@@ -125,13 +135,13 @@ AirMedia is built around two screens: a library to browse and a player that gets
 | `?` or `F1` | Show keyboard shortcuts |
 | `Ctrl + Q` | Quit |
 
-Press `?` or `F1` in the player for the same list. The table is generated from `src/shortcuts.rs`; `cargo test` fails if it drifts. Hardware media keys work while the AirMedia window has focus.
+Press `?` or `F1` in the player for the same list. The table is generated from `src/shortcuts.rs`; `cargo test` fails if it drifts. Hardware media keys work while the AirMedia Player window has focus.
 
 ---
 
 ## 🎨 Asset Generation (`dist/airmedia.svg`)
 
-AirMedia includes an automated asset generation engine that rasterizes all multi-platform icons, macOS ICNS bundles, Windows ICO frames, Linux hicolor themes, and Android mipmap packages directly from the vector source icon at `dist/airmedia.svg`:
+AirMedia Player includes an automated asset generation engine that rasterizes all multi-platform icons, macOS ICNS bundles, Windows ICO frames, Linux hicolor themes, and Android mipmap packages directly from the vector source icon at `dist/airmedia.svg`:
 
 ```bash
 # Via Cargo example
@@ -154,13 +164,13 @@ cargo run --example generate_assets
 ## 🚀 Building & Distribution
 
 ### Codec Prerequisites & Smart On-The-Fly Resolution
-AirMedia keeps its distribution package exceptionally lightweight (**~12.5 MB total folder size** / **~4.8 MB zip archive**):
-1. **Preinstalled Detection**: When launched or installed, AirMedia checks if FFmpeg and FFprobe are already installed on the system (PATH, Conda, Chocolatey, Winget, etc.). If found, it uses them directly with **zero downloads needed**.
-2. **On-The-Fly Installation**: If codecs are not found, either the installer script (`install.bat` / `install.ps1`) or the in-app Codec Setup modal will automatically download the official minimal release essentials package on the fly into `%LOCALAPPDATA%\AirMedia\bin`.
+AirMedia Player keeps its distribution package exceptionally lightweight (**~12.5 MB total folder size** / **~4.8 MB zip archive**):
+1. **Preinstalled Detection**: When launched or installed, AirMedia Player checks if FFmpeg and FFprobe are already installed on the system (PATH, Conda, Chocolatey, Winget, etc.). If found, it uses them directly with **zero downloads needed**.
+2. **On-The-Fly Installation**: If codecs are not found, either the installer script (`install.bat` / `install.ps1`) or the in-app Codec Setup modal will automatically download the official minimal release essentials package on the fly into `%LOCALAPPDATA%\AirMedia Player\bin`.
 3. **Manual Installation**: You can also install codecs globally anytime with `winget install Gyan.FFmpeg` or `choco install ffmpeg`.
 4. **Portable bundles**: to ship codecs with a portable build, put `ffmpeg`/`ffprobe` in a `codecs` folder next to the
    executable. Binaries placed directly beside `airmedia.exe` are ignored on purpose, so a stray `ffmpeg.exe` dropped into
-   e.g. your Downloads folder can never be executed by AirMedia.
+   e.g. your Downloads folder can never be executed by AirMedia Player.
 
 The in-app downloader verifies the archive against the SHA-256 checksum published by gyan.dev before installing it.
 Media is opened with an ffmpeg protocol whitelist: local files can only read local files, and network streams cannot read
@@ -170,7 +180,7 @@ local files.
 
 ## 📦 Production Release Builds
 
-AirMedia includes automated production build scripts that run the test suite, compile with Link-Time Optimization (LTO) and symbol stripping, stage the installer scripts, and generate a compact release archive.
+AirMedia Player includes automated production build scripts that run the test suite, compile with Link-Time Optimization (LTO) and symbol stripping, stage the installer scripts, and generate a compact release archive.
 
 ### Windows (x64) Production Build
 
@@ -212,9 +222,9 @@ chmod +x scripts/build_macos.sh
 
 **Build Output:**
 - `dist/airmedia-v<version>-macos-universal.dmg` (Apple Disk Image with drag-and-drop `/Applications` install)
-- `dist/airmedia-v<version>-macos-universal.tar.gz` (Universal `AirMedia.app` bundle)
-- `dist/airmedia-v<version>-macos-arm64.tar.gz` (Apple Silicon `AirMedia.app`)
-- `dist/airmedia-v<version>-macos-x64.tar.gz` (Intel `AirMedia.app`)
+- `dist/airmedia-v<version>-macos-universal.tar.gz` (Universal `AirMedia Player.app` bundle)
+- `dist/airmedia-v<version>-macos-arm64.tar.gz` (Apple Silicon `AirMedia Player.app`)
+- `dist/airmedia-v<version>-macos-x64.tar.gz` (Intel `AirMedia Player.app`)
 - SHA-256 checksum files for each package
 
 ### Android Production Build (Mobile APK)
@@ -222,7 +232,7 @@ chmod +x scripts/build_macos.sh
 > **Known limitation:** playback currently relies on external `ffmpeg`/`ffprobe` executables, which are not available on
 > Android. The APK builds and launches, but cannot play media yet.
 
-AirMedia runs directly on Android via `android.app.NativeActivity` with zero Java boilerplate overhead, leveraging Vulkan GPU presentation and NDK hardware decoding.
+AirMedia Player runs directly on Android via `android.app.NativeActivity` with zero Java boilerplate overhead, leveraging Vulkan GPU presentation and NDK hardware decoding.
 
 To compile for Android:
 ```bash
@@ -248,7 +258,7 @@ Or from PowerShell:
 
 ## 🛡️ Antivirus False Positive Mitigation & Code Signing
 
-AirMedia implements thorough executable hardening to prevent flags from Windows Defender, SmartScreen, and macOS Gatekeeper:
+AirMedia Player implements thorough executable hardening to prevent flags from Windows Defender, SmartScreen, and macOS Gatekeeper:
 - Embedded Win32 `asInvoker` application manifest, `supportedOS` compatibility tags, and PerMonitorV2 High-DPI awareness.
 - Full Win32 PE `VERSIONINFO` metadata and multi-resolution `.ico` embedded at compile time via `winres`.
 - Standard Inno Setup installer avoiding suspicious PowerShell scripting or `%TEMP%` drops.
@@ -261,11 +271,11 @@ For detailed false-positive reporting guidelines and submission steps to Microso
 
 ## 🤖 Automated CI/CD & GitHub Releases
 
-AirMedia includes a fully automated GitHub Actions workflow (`.github/workflows/release.yml`) that compiles, tests, packages, and signs all releases across Windows, Linux, macOS, and Android.
+AirMedia Player includes a fully automated GitHub Actions workflow (`.github/workflows/release.yml`) that compiles, tests, packages, and signs all releases across Windows, Linux, macOS, and Android.
 
 ### Bumping Version Across All Platforms
 
-AirMedia includes an automated cross-platform version bump tool ([`bump_version.ps1`](bump_version.ps1) / [`scripts/bump_version.sh`](scripts/bump_version.sh)) that synchronizes `Cargo.toml`, `Cargo.lock`, Android `versionCode`/`versionName`, Windows manifests, Inno Setup definitions, and macOS `Info.plist`:
+AirMedia Player includes an automated cross-platform version bump tool ([`bump_version.ps1`](bump_version.ps1) / [`scripts/bump_version.sh`](scripts/bump_version.sh)) that synchronizes `Cargo.toml`, `Cargo.lock`, Android `versionCode`/`versionName`, Windows manifests, Inno Setup definitions, and macOS `Info.plist`:
 
 ```powershell
 # Bump semver (patch / minor / major) or specify an explicit version

@@ -2,7 +2,7 @@
 # ==============================================================================
 # Production Release Build Script for AirMedia on macOS
 # - Compiles Apple Silicon (arm64), Intel (x86_64), and Universal macOS binaries.
-# - Constructs native AirMedia.app bundle with Info.plist & branding resources.
+# - Constructs native AirMedia Player.app bundle with Info.plist & branding resources.
 # - Applies macOS Code Signing & Hardened Runtime to avoid Gatekeeper quarantine.
 # - Packages DMG (Disk Image with /Applications drag-and-drop) & Tarballs.
 # ==============================================================================
@@ -19,7 +19,7 @@ fi
 VERSION="${VERSION#v}"
 
 echo "=========================================================="
-echo "    AirMedia - Production Release Build (macOS v${VERSION})   "
+echo "    AirMedia Player - Production Release Build (macOS v${VERSION})   "
 echo "=========================================================="
 
 # 1. Verify Rust Toolchain and add targets
@@ -58,7 +58,7 @@ mkdir -p "${PROJECT_ROOT}/dist"
 build_app_bundle() {
     local BIN_SRC="$1"
     local STAGE_DIR="$2"
-    local APP_DIR="${STAGE_DIR}/AirMedia.app"
+    local APP_DIR="${STAGE_DIR}/AirMedia Player.app"
     local CONTENTS_DIR="${APP_DIR}/Contents"
     local MACOS_DIR="${CONTENTS_DIR}/MacOS"
     local RESOURCES_DIR="${CONTENTS_DIR}/Resources"
@@ -91,7 +91,7 @@ build_app_bundle() {
 
     # Code Signing (Crucial for macOS Gatekeeper)
     if [ -n "${MACOS_SIGNING_IDENTITY:-}" ]; then
-        echo "    Signing AirMedia.app with identity '${MACOS_SIGNING_IDENTITY}' (Hardened Runtime)..."
+        echo "    Signing AirMedia Player.app with identity '${MACOS_SIGNING_IDENTITY}' (Hardened Runtime)..."
         codesign --deep --force --options runtime --timestamp --sign "${MACOS_SIGNING_IDENTITY}" "${APP_DIR}"
     else
         echo "    Applying ad-hoc code signature with hardened runtime (prevents corrupted app flags)..."
@@ -116,7 +116,7 @@ create_dmg() {
     fi
 
     if command -v hdiutil >/dev/null 2>&1; then
-        hdiutil create -volname "AirMedia" -srcfolder "${DMG_TEMP}" -ov -format UDZO "${DMG_FILE}" >/dev/null
+        hdiutil create -volname "AirMedia Player" -srcfolder "${DMG_TEMP}" -ov -format UDZO "${DMG_FILE}" >/dev/null
         rm -rf "${DMG_TEMP}"
         cd "${PROJECT_ROOT}/dist"
         shasum -a 256 "${DMG_NAME}.dmg" > "${DMG_NAME}.dmg.sha256"
@@ -152,7 +152,7 @@ package_target() {
 
     # 3. Create DMG for universal or primary target
     if [ "${SUFFIX}" = "macos-universal" ]; then
-        create_dmg "${STAGE_DIR}/AirMedia.app" "airmedia-v${VERSION}-macos-universal"
+        create_dmg "${STAGE_DIR}/AirMedia Player.app" "airmedia-v${VERSION}-macos-universal"
     fi
 
     # 4. Create Tarball

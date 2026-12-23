@@ -68,7 +68,7 @@ fn download_dir() -> Option<PathBuf> {
 // ring's provider lacks post-quantum key exchange; fine for fetching signed release files,
 // and it avoids aws-lc-rs's cmake/nasm build requirements.
 #[allow(deprecated)]
-fn agent() -> ureq::Agent {
+pub(crate) fn agent() -> ureq::Agent {
     // Desktop: OS trust store (honours AV/proxy roots). Android: bundled webpki roots, since the
     // platform verifier there needs a Java-side init.
     let roots = if cfg!(target_os = "android") {

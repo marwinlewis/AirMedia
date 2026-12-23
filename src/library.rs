@@ -282,6 +282,11 @@ impl Library {
 
     /// Entries matching every whitespace-separated term of `query` (case-insensitive).
     pub fn search(&self, query: &str) -> Vec<usize> {
+        self.search_with(query, |_| None)
+    }
+
+    /// Like [`Self::search`], also matching the lower-case text `extra` knows about a file.
+    pub fn search_with(&self, query: &str, extra: impl Fn(&Path) -> Option<String>) -> Vec<usize> {
         let query = query.to_lowercase();
         let terms: Vec<&str> = query.split_whitespace().collect();
         if terms.is_empty() {
@@ -290,7 +295,10 @@ impl Library {
         self.entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| terms.iter().all(|t| e.search_key.contains(t)))
+            .filter(|(_, e)| {
+                let more = extra(&e.path).unwrap_or_default();
+                terms.iter().all(|t| e.search_key.contains(t) || more.contains(t))
+            })
             .map(|(i, _)| i)
             .collect()
     }

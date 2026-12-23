@@ -8,9 +8,9 @@ set -euo pipefail
 PREFIX="/usr/local"
 if [ "${1:-}" = "--user" ] || [ "$(id -u)" -ne 0 ]; then
     PREFIX="${HOME}/.local"
-    echo "Installing AirMedia in user directory (${PREFIX})..."
+    echo "Installing AirMedia Player in user directory (${PREFIX})..."
 else
-    echo "Installing AirMedia system-wide (${PREFIX})..."
+    echo "Installing AirMedia Player system-wide (${PREFIX})..."
 fi
 
 BIN_DIR="${PREFIX}/bin"
@@ -53,5 +53,5 @@ if command -v gtk-update-icon-cache >/dev/null 2>&1; then
     gtk-update-icon-cache -f -t "${PREFIX}/share/icons/hicolor" 2>/dev/null || true
 fi
 
-echo "AirMedia successfully installed to ${BIN_DIR}/airmedia"
-echo "You can launch AirMedia from your application menu or run 'airmedia'."
+echo "AirMedia Player successfully installed to ${BIN_DIR}/airmedia"
+echo "You can launch AirMedia Player from your application menu or run 'airmedia'."

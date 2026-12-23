@@ -546,3 +546,64 @@ fn test_clip_export_job_fast_and_precise_and_cancel() {
     let _ = std::fs::remove_file(cancel_out);
     let _ = std::fs::remove_dir(temp_dir);
 }
+
+#[test]
+fn test_audio_language_selection_in_multi_audio_files() {
+    use airmedia::media::{check_dependencies, create_hidden_command, MediaPlayer};
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    if !check_dependencies().is_ready() {
+        return;
+    }
+    let mut player = MediaPlayer::new();
+    player.set_init_option("ao", "null");
+    if let Err(e) = player.engine_available() {
+        eprintln!("skipping: libmpv not found ({e})");
+        return;
+    }
+
+    // English is the file's default; Hindi and Tamil follow.
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("airmedia_multi_audio_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("multi.mkv");
+    let mut cmd = create_hidden_command("ffmpeg");
+    cmd.args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=64x36:r=5:d=20"]);
+    for freq in [440, 660, 880] {
+        cmd.args(["-f", "lavfi", "-i", &format!("sine={freq}:r=8000:d=20")]);
+    }
+    cmd.args(["-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "mpeg4", "-c:a", "pcm_s16le"]);
+    cmd.args(["-metadata:s:a:0", "language=eng", "-metadata:s:a:1", "language=hin", "-metadata:s:a:2", "language=tam"]);
+    cmd.args(["-disposition:a:0", "default"]).arg(&file);
+    assert!(cmd.status().unwrap().success());
+
+    // What the engine itself reports as selected, once playback runs.
+    let settled = |player: &mut MediaPlayer| {
+        let start = Instant::now();
+        while player.current_time_secs() <= 0.0 && start.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        player.poll_background();
+        player.active_audio_track
+    };
+
+    player.load_file(&file).unwrap();
+    assert_eq!(settled(&mut player), 0, "without a preference the file decides");
+    assert_eq!(player.audio_track_labels().len(), 3);
+    assert!(player.audio_track_labels()[1].starts_with("Hindi"));
+
+    player.set_preferred_audio(Some("hi".into()));
+    player.load_file(&file).unwrap();
+    assert_eq!(settled(&mut player), 1, "the preferred language wins over the default track");
+
+    assert!(player.cycle_audio_track().unwrap().starts_with("Tamil"));
+    assert_eq!(settled(&mut player), 2);
+    player.load_file(&file).unwrap();
+    assert_eq!(settled(&mut player), 2, "the next file keeps the language picked by hand");
+    assert!(player.cycle_audio_track().unwrap().starts_with("English"), "wraps around");
+
+    player.stop();
+    drop(player);
+    let _ = std::fs::remove_dir_all(dir);
+}
