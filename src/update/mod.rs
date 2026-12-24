@@ -19,6 +19,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
 const MAX_SMALL_FILE: u64 = 64 * 1024;
+/// Whole-request limit for small text files, so a stalled check can't hang forever.
+const SMALL_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
 pub enum UpdateState {
@@ -29,6 +31,13 @@ pub enum UpdateState {
     /// Verified and ready to install. `later` = install when the app closes.
     Ready { release: Release, prepared: Prepared, later: bool },
     Error { release: Option<Release>, message: String },
+}
+
+/// How the last finished check went, when it didn't find an update.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CheckOutcome {
+    UpToDate,
+    Failed(String),
 }
 
 enum Msg {
@@ -42,6 +51,7 @@ pub struct Updater {
     pub kind: InstallKind,
     /// Hidden by the user for this session.
     pub dismissed: bool,
+    pub last_check: Option<CheckOutcome>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     ctx: egui::Context,
@@ -97,7 +107,15 @@ impl Updater {
             // Old downloads are useless once we're running; locked files are skipped.
             let _ = std::fs::remove_dir_all(dir);
         }
-        Self { state: UpdateState::Idle, kind: install::detect_kind(), dismissed: false, tx, rx, ctx }
+        Self {
+            state: UpdateState::Idle,
+            kind: install::detect_kind(),
+            dismissed: false,
+            last_check: None,
+            tx,
+            rx,
+            ctx,
+        }
     }
 
     /// Startup check, throttled to once a day.
@@ -124,10 +142,18 @@ impl Updater {
         self.check();
     }
 
+    /// Check requested by the user: not throttled, and brings back a hidden banner.
+    pub fn check_now(&mut self) {
+        self.dismissed = false;
+        self.check();
+    }
+
     pub fn check(&mut self) {
-        if matches!(self.state, UpdateState::Checking | UpdateState::Downloading { .. }) {
+        // A downloaded update is kept: checking again would throw it away.
+        if self.is_busy() || matches!(self.state, UpdateState::Ready { .. }) {
             return;
         }
+        self.last_check = None;
         self.state = UpdateState::Checking;
         let (tx, ctx, kind) = (self.tx.clone(), self.ctx.clone(), self.kind);
         std::thread::Builder::new()
@@ -167,10 +193,14 @@ impl Updater {
         while let Ok(msg) = self.rx.try_recv() {
             self.state = match (msg, std::mem::replace(&mut self.state, UpdateState::Idle)) {
                 (Msg::Checked(Ok(Some(r))), _) => UpdateState::Available(r),
-                (Msg::Checked(Ok(None)), _) => UpdateState::Idle,
+                (Msg::Checked(Ok(None)), _) => {
+                    self.last_check = Some(CheckOutcome::UpToDate);
+                    UpdateState::Idle
+                }
                 (Msg::Checked(Err(e)), _) => {
-                    // A background check stays quiet when offline or rate-limited.
+                    // No banner when offline or rate-limited; only Preferences shows it.
                     log::info!("update check failed: {e}");
+                    self.last_check = Some(CheckOutcome::Failed(e));
                     UpdateState::Idle
                 }
                 (Msg::Progress(received, total), UpdateState::Downloading { release, .. }) => {
@@ -189,6 +219,23 @@ impl Updater {
 
     pub fn is_busy(&self) -> bool {
         matches!(self.state, UpdateState::Checking | UpdateState::Downloading { .. })
+    }
+
+    /// Short status for the Preferences dialog; empty before the first check.
+    pub fn status_text(&self) -> String {
+        match (&self.state, &self.last_check) {
+            (UpdateState::Checking, _) => "Checking…".into(),
+            (UpdateState::Available(r), _) => format!("{} is available", r.version),
+            (UpdateState::Downloading { release, .. }, _) => format!("Downloading {}", release.version),
+            (UpdateState::Ready { release, later: true, .. }, _) => {
+                format!("{} installs when you close the app", release.version)
+            }
+            (UpdateState::Ready { release, .. }, _) => format!("{} is ready to install", release.version),
+            (UpdateState::Error { .. }, _) => "Update failed".into(),
+            (UpdateState::Idle, Some(CheckOutcome::UpToDate)) => "You're up to date".into(),
+            (UpdateState::Idle, Some(CheckOutcome::Failed(_))) => "Couldn't check for updates".into(),
+            (UpdateState::Idle, None) => String::new(),
+        }
     }
 
     /// Installs now and relaunches. On `Ok` the caller must save state and close the app.
@@ -221,7 +268,14 @@ impl Updater {
 }
 
 fn fetch_text(agent: &ureq::Agent, url: &str, limit: u64) -> Result<String, String> {
-    let mut resp = agent.get(url).header("Accept", "application/vnd.github+json").call().map_err(|e| e.to_string())?;
+    let mut resp = agent
+        .get(url)
+        .header("Accept", "application/vnd.github+json")
+        .config()
+        .timeout_global(Some(SMALL_FILE_TIMEOUT))
+        .build()
+        .call()
+        .map_err(|e| e.to_string())?;
     resp.body_mut().with_config().limit(limit).read_to_string().map_err(|e| e.to_string())
 }
 
@@ -284,6 +338,55 @@ fn download_verified(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// Built by hand: `Updater::new` deletes the real download folder.
+    fn updater(state: UpdateState) -> Updater {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        Updater {
+            state,
+            kind: InstallKind::WinInstaller,
+            dismissed: true,
+            last_check: None,
+            tx,
+            rx,
+            ctx: egui::Context::default(),
+        }
+    }
+
+    fn release() -> Release {
+        let json = r#"{"tag_name":"v9.0.0","html_url":"https://github.com/metisic/AirMedia/releases/tag/v9.0.0",
+            "draft":false,"prerelease":false,"assets":[]}"#;
+        github::parse_release(json, "0.1.0", InstallKind::WinInstaller).unwrap().unwrap()
+    }
+
+    #[test]
+    fn reports_check_outcome() {
+        let mut u = updater(UpdateState::Checking);
+        assert_eq!(u.status_text(), "Checking…");
+        u.tx.send(Msg::Checked(Ok(None))).unwrap();
+        u.poll();
+        assert_eq!(u.status_text(), "You're up to date");
+
+        u.tx.send(Msg::Checked(Err("offline".into()))).unwrap();
+        u.poll();
+        assert_eq!(u.last_check, Some(CheckOutcome::Failed("offline".into())));
+        assert_eq!(u.status_text(), "Couldn't check for updates");
+
+        u.tx.send(Msg::Checked(Ok(Some(release())))).unwrap();
+        u.poll();
+        assert_eq!(u.status_text(), "9.0.0 is available");
+    }
+
+    #[test]
+    fn manual_check_keeps_downloaded_update() {
+        let prepared = Prepared { path: PathBuf::from("x"), kind: InstallKind::WinInstaller };
+        let mut u = updater(UpdateState::Ready { release: release(), prepared, later: true });
+        u.check_now();
+        assert!(matches!(u.state, UpdateState::Ready { later: true, .. }));
+        assert!(!u.dismissed);
+    }
+
     /// Hits the real GitHub API: `cargo test --lib update::tests::live -- --ignored`.
     #[test]
     #[ignore]

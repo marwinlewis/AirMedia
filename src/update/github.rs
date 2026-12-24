@@ -3,7 +3,7 @@
 use super::asset::{select_asset, Asset, InstallKind};
 use semver::Version;
 
-pub const LATEST_URL: &str = "https://api.github.com/repos/marwinlewis/AirMedia/releases/latest";
+pub const LATEST_URL: &str = "https://api.github.com/repos/metisic/AirMedia/releases/latest";
 pub const SUMS_NAME: &str = "SHA256SUMS.txt";
 pub const SIG_NAME: &str = "SHA256SUMS.txt.minisig";
 
@@ -74,11 +74,11 @@ mod tests {
 
     fn json(tag: &str, pre: bool) -> String {
         format!(
-            r#"{{"tag_name":"{tag}","html_url":"https://github.com/marwinlewis/AirMedia/releases/tag/{tag}",
+            r#"{{"tag_name":"{tag}","html_url":"https://github.com/metisic/AirMedia/releases/tag/{tag}",
             "draft":false,"prerelease":{pre},"assets":[
-              {{"name":"airmedia-{tag}-windows-x64-setup.exe","browser_download_url":"https://github.com/marwinlewis/AirMedia/releases/download/{tag}/airmedia-{tag}-windows-x64-setup.exe","size":10}},
-              {{"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/marwinlewis/AirMedia/releases/download/{tag}/SHA256SUMS.txt","size":1}},
-              {{"name":"SHA256SUMS.txt.minisig","browser_download_url":"https://github.com/marwinlewis/AirMedia/releases/download/{tag}/SHA256SUMS.txt.minisig","size":1}},
+              {{"name":"airmedia-{tag}-windows-x64-setup.exe","browser_download_url":"https://github.com/metisic/AirMedia/releases/download/{tag}/airmedia-{tag}-windows-x64-setup.exe","size":10}},
+              {{"name":"SHA256SUMS.txt","browser_download_url":"https://github.com/metisic/AirMedia/releases/download/{tag}/SHA256SUMS.txt","size":1}},
+              {{"name":"SHA256SUMS.txt.minisig","browser_download_url":"https://github.com/metisic/AirMedia/releases/download/{tag}/SHA256SUMS.txt.minisig","size":1}},
               {{"name":"airmedia-{tag}-windows-x64.zip","browser_download_url":"https://evil.example/x.zip","size":1}}
             ]}}"#
         )

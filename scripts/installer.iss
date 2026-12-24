@@ -20,7 +20,7 @@
 #endif
 
 #ifndef MyAppURL
-#define MyAppURL "https://github.com/marwinlewis/airmedia"
+#define MyAppURL "https://github.com/metisic/AirMedia"
 #endif
 
 #define MyAppExeName "airmedia.exe"
