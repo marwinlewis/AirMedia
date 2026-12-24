@@ -1725,6 +1725,7 @@ impl eframe::App for AirMediaApp {
             ui,
             &mut self.player,
             &mut self.preferences_state,
+            self.updater.as_mut().filter(|_| !self.incognito),
             &mut self.show_preferences,
         );
         AboutDialog::show(ui, &mut self.show_about, &mut self.logo_cache);

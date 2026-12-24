@@ -1,9 +1,11 @@
 use super::controls::section_label;
 use super::dialog::{setting_row, show_dialog};
+use super::theme::Theme;
 use crate::media::lang::{language_name, LANGUAGES};
 use crate::media::HwAccelMode;
 use crate::media::{default_pictures_dir, MediaPlayer, ScreenshotFormat};
-use eframe::egui::{self, Ui};
+use crate::update::{CheckOutcome, UpdateState, Updater};
+use eframe::egui::{self, RichText, Ui};
 use std::path::PathBuf;
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -88,10 +90,12 @@ pub fn shorten_path_label(s: &str, max_chars: usize) -> String {
 pub struct PreferencesDialog;
 
 impl PreferencesDialog {
+    /// `updater` is `None` in a private window, which leaves updating to the main one.
     pub fn show(
         ui: &mut Ui,
         player: &mut MediaPlayer,
         prefs: &mut PreferencesState,
+        updater: Option<&mut Updater>,
         is_open: &mut bool,
     ) {
         show_dialog(ui, "Preferences", is_open, 440.0, |ui, _close| {
@@ -207,6 +211,19 @@ impl PreferencesDialog {
                     changed = true;
                 }
             });
+            if let Some(updater) = updater {
+                setting_row(ui, &format!("Version {}", crate::app_info::APP_VERSION), |ui| {
+                    // Nothing left to check once an update is queued for closing.
+                    let queued = matches!(updater.state, UpdateState::Ready { later: true, .. });
+                    if ui.add_enabled(!updater.is_busy() && !queued, egui::Button::new("Check for updates")).clicked() {
+                        updater.check_now();
+                    }
+                    let status = ui.label(RichText::new(updater.status_text()).color(Theme::TEXT_FAINT));
+                    if let (UpdateState::Idle, Some(CheckOutcome::Failed(e))) = (&updater.state, &updater.last_check) {
+                        status.on_hover_text(e);
+                    }
+                });
+            }
 
             if changed {
                 prefs.save();
