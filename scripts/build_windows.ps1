@@ -44,7 +44,7 @@ Set-Location $ProjectRoot
 $CargoToml = Get-Content (Join-Path $ProjectRoot "Cargo.toml") -Raw
 $AppName = "AirMedia Player"
 $AppPublisher = "AirMedia Open Source Project"
-$AppURL = "https://github.com/marwinlewis/airmedia"
+$AppURL = "https://github.com/metisic/AirMedia"
 
 if (-not $Version) {
     if ($env:RELEASE_VERSION) {
